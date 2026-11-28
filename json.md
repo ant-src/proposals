@@ -4,19 +4,18 @@
 
 ## Summary
 
-Three functions in `Json` read and write JSON by a type the program names.
+Two functions in `Json` read and write JSON by a type the program names. `Json.parse` goes: a tree
+is what `Json.decode` reads at the type `Json.Value`.
 
 ```
 Json.decode[T](text: string, t: Reflect.Type[T], strict: bool = false): Result[T, Error]
-Json.decodeValue[T](value: Json.Value, t: Reflect.Type[T], strict: bool = false): Result[T, Error]
 Json.encode[T](t: Reflect.Type[T], value: T, indent: string = ""): string
 ```
 
 `Json.decode` reads text straight into records, arrays, maps, sets, named primitives, time values
 and unions: it builds each record as a literal would, with its tag and its defaults, and says where
 the text does not fit. `Json.encode` writes a value as its type describes it, so that `Json.decode`
-reads it back. `Json.decodeValue` reads a `Json.Value` tree in place of text, for a part of a
-document whose type depends on another part.
+reads it back. `Json.stringify` stays, for a value whose type the program does not name.
 
 ```ant
 type Debug = {}
@@ -42,8 +41,8 @@ Json.decode(`{"name": "prod", "servers": [{"host": "a", "prot": 9}]}`, type(Conf
 // Err: $.servers[0].prot: unknown field of Server
 ```
 
-Nothing in the language changes: no syntax, no checker rule, no new type. `Json.parse` and
-`Json.stringify` stay as they are.
+Nothing in the language changes: no syntax, no checker rule, no new type. In the library,
+`Json.parse(text)` becomes `Json.decode(text, type(Json.Value))`.
 
 ## Motivation
 
@@ -74,12 +73,13 @@ of each slot, which a function of the value alone cannot know.
 
 ## Prior art
 
-- **Go `encoding/json`.** `json.Unmarshal` walks the Go type by reflection. A member that names no
-  field is ignored unless the decoder is told to refuse it (`DisallowUnknownFields`, or
-  `RejectUnknownMembers` in v2). An integer field refuses `1.0`. A missing member leaves the zero
-  value. Go has no sum types, so a part whose type depends on another member is kept as a
-  `json.RawMessage` and decoded in a second step. This proposal takes the reflective walk, the
-  default for unknown members, the integer rule and the second step.
+- **Go `encoding/json`.** `json.Unmarshal` walks the Go type by reflection, and it is the only
+  reader: a tree is what it gives at the type `any`. A member that names no field is ignored unless
+  the decoder is told to refuse it (`DisallowUnknownFields`, or `RejectUnknownMembers` in v2). An
+  integer field refuses `1.0`. A missing member leaves the zero value. `json.Marshal` writes from
+  the value, as `Json.stringify` does. Go has no sum types, so a part whose type depends on another
+  member is kept as a `json.RawMessage` and decoded in a second step. This proposal takes the
+  reflective walk, the one reader, the default for unknown members and the integer rule.
 - **Rust serde.** An enum is externally tagged by default: `{"Circle":{"radius":2.0}}`, and a
   variant with no data is `"Empty"`. Internal, adjacent and untagged forms are attributes, and
   untagged takes the first variant that deserializes. Swift's synthesized `Codable` writes an enum
@@ -97,22 +97,21 @@ of each slot, which a function of the value alone cannot know.
 
 ### The functions
 
-`Json.decode(text, t)` reads `text` as `Json.parse` does: one JSON text of RFC 8259, the same
-nesting limit, an object that repeats a name refused. Every message `Json.parse` has for malformed
-text, it has too. It returns `Ok` of a new value of type `T`, or `Err` at the first fault it meets
-(Errors). `Json.decode(text, type(Json.Value))` is `Json.parse(text)`.
+`Json.decode(text, t)` reads one JSON text, and it is the library's only reader of JSON. What
+`stdlib.md` says of `Json.parse` today it says of `Json.decode`, unchanged: RFC 8259 with white
+space around the value and nothing else, the nesting limit, an object that repeats a name refused,
+an unpaired surrogate refused, and each message for malformed text as it is worded now. It returns
+`Ok` of a new value of type `T`, or `Err` at the first fault it meets (Errors).
 
-`Json.decodeValue(value, t)` reads a tree by the same rules, to the same nesting limit. Every array,
-map, set and record it builds is new, so two places that held one array get an array each. A tree
-built in code can be what no text is. One that contains itself panics with `cyclic value`, as in
-`Json.stringify`. `NaN` and the infinities are `float64` values like any other there: they fit a
-float type and no integer type.
+`Json.parse` is removed. `Json.decode(text, type(Json.Value))` gives what it gave, since
+`Json.Value` is a union like any other and is read by the rules for one (Unions). Go has it the same
+way: `Unmarshal` into `any`, and no parser beside it.
 
 `Json.encode(t, value)` returns the text of `value` as `t` describes it. The type comes first, since
 a call solves its type parameters left to right (section 4, Types as values), so
 `Json.encode(type(Array[Shape]), [])` checks. `indent` is `Json.stringify`'s.
 
-All three take the type as a value, so a generic function passes its own along:
+Both take the type as a value, so a generic function passes its own along:
 
 ```ant
 type Page[T] = { items: Array[T], next: string | null = null }
@@ -193,9 +192,8 @@ identifiers (`content-type`, `$ref`), is a `Map`.
 
 A JSON number is read into a number type as Go's `encoding/json` reads it.
 
-- A float type takes any number, rounded to the nearest value the type has, as `Json.parse` rounds
-  to a `float64`. A finite number beyond the range of a `float32` is `Err`, as `Reflect.makeScalar`
-  has it.
+- A float type takes any number, rounded to the nearest value the type has. A number beyond the
+  type's range is `Err`: `1e400` at a `float64`, `1e39` at a `float32`.
 - An integer type takes a number written as an integer, with no fraction and no exponent, in the
   type's range. The digits are the value, so every `int64` and `uint64` reads back exactly:
   `Json.decode("9007199254740993", type(int))` is `Ok` of `9007199254740993`. A number written any
@@ -207,13 +205,6 @@ That is the line Ant draws in source, where `1` is never a float and `1.0` never
 as `1.0`. JavaScript writes every integer in the `int64` range with neither. A writer that spells
 five as `5.0`, as Python does for a float, has said that the number is a float, and the field that
 takes it is one.
-
-`Json.decodeValue` has no text to go by. A number in a tree is a `float64` whichever way it was
-written, `5` and `5.0` alike, so an integer type takes it by value, where `Math.toInt` gives an
-integer in range, as `Reflect.makeScalar` does. So the two functions differ on one text: `5.0` at an
-`int` is `Err` from `Json.decode`, and 5 through `Json.parse` and `Json.decodeValue`. Nor can
-`Json.decodeValue` bring back what `Json.parse` rounded. The tree of `9007199254740993` holds
-`9007199254740992.0`, and that is the number it reads (Two steps).
 
 Numbers are written as `Json.stringify` writes them: an `int` in full, a float with `.0` when
 integral. A reader in JavaScript rounds an integer above 2^53, so a program that writes for one
@@ -317,7 +308,7 @@ The tag makes the shape of a union part of the format, in three ways.
 
 JSON from elsewhere marks its variants its own way, often with a member such as `"type": "push"`
 beside the fields it selects. `Json.decode` does not guess at that. The program reads the part that
-decides first, and the rest once it knows the type. There are two ways.
+decides first, and the rest once it knows the type.
 
 **Read the text twice**: once into a record of the members that decide, the others skipped, and once
 into the full type. Both readings are of the text, so nothing is lost.
@@ -337,33 +328,24 @@ func handle(line: string): Result[void, Error] {
 }
 ```
 
-**Keep a tree.** When each element of an array has a type of its own, no one type serves the second
-reading. The part that varies is a `Json.Value`, and `Json.decodeValue` reads it:
+**One record for every variant.** When each element of an array has a type of its own, no one type
+serves a second reading of the whole. A record with the fields of all the variants, each with a
+default, reads every element, and the member that decides says which fields count:
 
 ```ant
-type Event = { type: string, payload: Json.Value }
-type Push = { branch: string, commits: int }
+type Event = { type: string, branch: string | null = null, forkee: string | null = null }
 
 let events = try Json.decode(body, type(Array[Event]))
-for event in events {
-  if event.type == "push" {
-    let push = try Json.decodeValue(event.payload, type(Push))
-    println("${push.commits} commits to ${push.branch}")
-  }
-}
 ```
 
-Go keeps such a part as a `json.RawMessage`, which is the text. A tree is not: a number in it is a
-`float64`, so an integer above 2^53 inside `payload` is rounded before `Json.decodeValue` sees it
-(Numbers). A program that needs such a number keeps the text of each element and reads it twice.
-
-`Json.decodeValue` is also how a tree from any other source becomes a record: one built in code, or
-one that a parser for another format returns.
+That stops where two variants give one name two shapes, such as an object `data` whose fields depend
+on `type`. That member is a `Json.Value`, and the program narrows the tree with `is`, as it does
+today. No function reads a tree into a type (Alternatives).
 
 ### Errors
 
-A text that is not JSON is `Err` with `Json.parse`'s message. A text that does not fit the type is
-`Err` with the path of the value, what the type wants and what the text has:
+A text that is not JSON is `Err` with the message `Json.parse` has for it today. A text that does
+not fit the type is `Err` with the path of the value, what the type wants and what the text has:
 
 ```
 $.servers[1].port: want int, got "9000"
@@ -383,15 +365,13 @@ the word. `kind` is `null`.
 The decoder reads the text once and stops at the first fault it meets, in the order of the text,
 whether the text is malformed there or does not fit the type. A field left out is reported when its
 object ends. So `{"port": "x", "other": }` at a record with `port: int` is `Err` for `$.port`, and
-the malformed member after it is never reached. `Json.decode` gives `Json.parse`'s message only when
-the malformed place comes first.
+the malformed member after it is never reached.
 
 ### No JSON form
 
 Whether a type has a JSON form depends on the type alone: every type it reaches has a row in the
-table, and every union follows the two sections above. `Json.decode`, `Json.decodeValue` and
-`Json.encode` panic on a type that has none, before reading anything, with a message that names the
-type and the reason:
+table, and every union follows the two sections above. `Json.decode` and `Json.encode` panic on a
+type that has none, before reading anything, with a message that names the type and the reason:
 
 ```
 Json.decode: Upload.data: Bytes has no JSON form
@@ -406,26 +386,36 @@ implementation works a type out once and keeps the result. A type that names its
 like any other: `type Node = { value: string, next: Node | null = null }` has a JSON form.
 
 A value can be at fault too. `Json.encode` panics where `Json.stringify` does: on `NaN` or an
-infinity, and on a value that contains itself. `Json.decodeValue` panics on a tree that contains
-itself. Under `ant run`, `Json.encode` trusts that `value` belongs to `t`, as `Reflect.valueOf` does
-(section 11, Reflect, Unchecked runs).
+infinity, and on a value that contains itself. Under `ant run`, it trusts that `value` belongs to
+`t`, as `Reflect.valueOf` does (section 11, Reflect, Unchecked runs).
 
 ### The round trip
 
 For a type `t` with a JSON form and a value `v` that `Json.encode` writes,
 `Json.decode(Json.encode(t, v), t)` is `Ok` of a value `==` to `v`, with three exceptions.
 
-- **Depth.** `Json.encode` has no nesting limit, as `Json.stringify` has none, and `Json.decode` has
-  `Json.parse`'s. A list of 20000 linked records is written and then refused. A tagged member counts
-  two levels, its own object and the one that names it.
+- **Depth.** `Json.encode` has no nesting limit, as `Json.stringify` has none, and `Json.decode`
+  reads 10000 levels, or 1000 on WebAssembly. A list of 20000 linked records is written and then
+  refused. A tagged member counts two levels, its own object and the one that names it.
 - **A `Duration`** reads back with its fraction spread, equal under `Time.compareDuration` and not
   under `==`, as `stdlib.md` already says of its text.
 - **Sharing.** Two fields that held one array read back as two arrays.
 
+### `Json.stringify` stays
+
 `Json.encode(t, v)` and `Json.stringify(v)` give the same text unless `t` reaches a union of two or
-more records. So `Json.stringify` remains the way to write a value without naming its type, such as
-a `Json.Value` or a map built on the spot, and `Json.encode` is the one to use when `Json.decode`
-will read the text.
+more records. `Json.stringify` stays all the same, where `Json.parse` goes, because it is not
+`Json.encode` at some type. It writes a value with no type named, and `Json.encode` cannot:
+
+- a value built on the spot: `Json.stringify(Map{ "count": 3 })`. That map is no `Json.Value`
+  either, whose numbers are `float64`;
+- a value in a generic function, `func dump[T](value: T)`, which has no `type(T)` to write (section
+  4, Types as values);
+- a value held at an anonymous record type, which has no JSON form here;
+- any value in a script that declares no types.
+
+It is Go's `json.Marshal`, which works from the value too. `Json.encode` is the one to use when
+`Json.decode` will read the text.
 
 ## Fit with other proposals
 
@@ -444,9 +434,17 @@ will read the text.
 
 - **Leave it to libraries over `Reflect`.** The status quo. Motivation has what it costs: a copy per
   program, a walk nearly four times as slow as a hand-written decoder, and no exact integers.
-- **A tree decoder only**, `Json.decodeValue` without `Json.decode`. One function fewer, and
-  `Json.decodeValue(try Json.parse(text), t)` reads well. But the tree has lost every integer above
-  2^53, and each document is built twice.
+- **Keeping `Json.parse`** as the short spelling of `Json.decode(text, type(Json.Value))`. Two
+  functions for one job, and the short one is the one that gives up the types. A script that wants
+  one member is shorter with a record of that member than with a tree and an `is`.
+- **A tree decoder**, `Json.decodeValue(tree, t)`, from a `Json.Value` to a type. In the first
+  drafts, for a part kept as a tree until another part says what it is. It needs rules nothing else
+  here needs. A tree holds `5.0` for `5`, so an integer type would take a number by its value there
+  and by its spelling in text. An integer above 2^53 is rounded before the function sees it. A tree
+  built in code can contain itself. Go has no such function. Two steps covers an envelope and most
+  arrays without it, and it can be added later without breaking a program. The case it would serve
+  best, a variant marked by a member, may be better served by a rule for that member.
+- **Dropping `Json.stringify` too.** It does a job `Json.encode` cannot (`Json.stringify` stays).
 - **No tags: pick the record by its fields.** An object is the one member whose required fields it
   has. `Json.stringify` would stay the only encoder. But every member of an enumeration is `{}`, two
   members with the same fields cannot be told apart, and giving a field a default or adding one
@@ -475,33 +473,38 @@ will read the text.
   a visible conversion.
 - **Hooks**: a function on a type that the decoder calls, as Go's `UnmarshalJSON`. It needs a rule
   for how the runtime finds the function. Two steps do the common cases in code the program can see,
-  at the price of a second reading or of a tree's numbers.
+  at the price of a second reading.
 - **One spelling per member on the way in**: `"Start"` only for a member with no fields, the object
   only for one with fields. The first draft. It made a first field with a default a change neither
   side could read, where the same change to a plain record is harmless.
 
 ## Costs
 
-- Three signatures in `prelude.d.ant`. The checker types them as it types `Reflect.to` and
-  `Reflect.valueOf` today.
-- In the runtime, beside `Json.parse` and `Json.stringify`: the analysis of a type, kept per type; a
-  decoder over the existing scanner that builds a record as `Reflect.makeRecord` does; and an
-  encoder that is `Json.stringify`'s writer with the tag added. The scanner learns to read a
-  number's digits as an integer. None of it is written yet, so its size is not known.
-- Documentation: three pages under `lib/Json`, and the "Typed decoding" section of
-  `guide/runtime-types.md`, whose decoder stays as the example of a walk over `Reflect` for a format
-  the library does not have.
+- Two signatures added to `prelude.d.ant` and one removed. The checker types the new ones as it
+  types `Reflect.to` and `Reflect.valueOf` today.
+- In the runtime, beside `Json.stringify`: the analysis of a type, kept per type; a decoder over the
+  existing scanner that builds a record as `Reflect.makeRecord` does, and that at `Json.Value` is
+  today's parser; and an encoder that is `Json.stringify`'s writer with the tag added. The scanner
+  learns to read a number's digits as an integer. None of it is written yet, so its size is not
+  known.
+- `Json.parse` is in use: 41 pages of `docs`, five places in the spec, and the examples and tests of
+  `ant`. Each call becomes `Json.decode(text, type(Json.Value))`, or a decode into a record where
+  the page goes on to pick the tree apart by hand. A program written for 0.5 stops checking at each
+  call.
+- Documentation: pages for `Json.decode` and `Json.encode` under `lib/Json`, the page for
+  `Json.parse` removed, and the "Typed decoding" section of `guide/runtime-types.md`, whose decoder
+  stays as the example of a walk over `Reflect` for a format the library does not have.
 - No change to `ant fmt`, the LSP or the editor grammars.
 
 ## Spec changes
 
-- `stdlib.md`, Json: the three signatures, and this design in place of the sentences that send a
-  program to a function per type or to `Reflect`.
-- `stdlib.md`, the opening paragraph: the three functions join `Json.stringify` among the
-  exceptions, since they panic on a type with no JSON form, and `Json.decodeValue` on a tree that
-  contains itself.
-- `ant-lang.md`, section 8: `loadConfig` in `try` and Wrapping errors ends in
-  `Json.decode(text, type(Config))` in place of `Config.fromJson(json)`.
+- `stdlib.md`, Json: `Json.parse` out, the two signatures in. The paragraphs on the text (repeated
+  names, nesting, surrogates, numbers out of range) stay and describe `Json.decode`. This design
+  replaces the sentences that send a program to a function per type or to `Reflect`.
+- `stdlib.md`, the opening paragraph: `Json.decode` and `Json.encode` join `Json.stringify` among
+  the exceptions, since they panic on a type with no JSON form.
+- `ant-lang.md`: every `Json.parse` becomes a `Json.decode`. In section 8, `loadConfig` in `try` and
+  Wrapping errors ends in `Json.decode(text, type(Config))` in place of `Config.fromJson(json)`.
 - `ant-lang.md`, section 11, Reflect: the opening names `Json.decode` as the library's own policy
   for JSON. The rest stands: another format, or another policy for JSON, is still library code.
 
@@ -514,8 +517,7 @@ will read the text.
   the lines and decodes each.
 - Comments, trailing commas and the other extensions of JSON5.
 - A JSON Schema for a type. It is a walk over `Reflect.shape`.
-- Other formats. A parser that returns a `Json.Value` gets records through `Json.decodeValue`, and
-  nothing more is promised.
+- Other formats, and a function from a `Json.Value` tree to a type (Alternatives).
 
 ## Open questions
 
@@ -531,12 +533,9 @@ will read the text.
    must know the encoding, and with a type on both sides the reader does. Leaning: leave it out
    until a program needs it, then standard base64 with padding in `Json.encode` and `Json.decode`
    only.
-4. **`Json.decodeValue` now or later.** Reading the text twice covers a single envelope without it.
-   An array whose elements differ needs it, and it brings rules of its own: cycles, the nesting
-   limit, numbers the tree has already rounded. Leaning: now.
-5. **`int | float64`.** Refused as written. Ant's own text tells the two apart, `1` and `1.0`, but
+4. **`int | float64`.** Refused as written. Ant's own text tells the two apart, `1` and `1.0`, but
    JavaScript writes both as `1`. Leaning: refused; a field that takes both is a `float64`.
-6. **Measure before accepting.** The benchmark behind the numbers in Motivation should run against a
+5. **Measure before accepting.** The benchmark behind the numbers in Motivation should run against a
    prototype of the decoder. The expectation to test is that it runs at or under the hand-written
    decoders, since the work per node is the scanner's plus one builder call. A script reads one
    small config once, so the measurement includes that case, where working the type out is most of
