@@ -78,8 +78,10 @@ of each slot, which a function of the value alone cannot know.
   the decoder is told to refuse it (`DisallowUnknownFields`, or `RejectUnknownMembers` in v2). An
   integer field refuses `1.0`. A missing member leaves the zero value. `json.Marshal` writes from
   the value, as `Json.stringify` does. Go has no sum types, so a part whose type depends on another
-  member is kept as a `json.RawMessage` and decoded in a second step. This proposal takes the
-  reflective walk, the one reader, the default for unknown members and the integer rule.
+  member is kept as a `json.RawMessage` and decoded in a second step. A type takes over its own form
+  with the methods `MarshalJSON` and `UnmarshalJSON`, which is how `RawMessage` itself is written.
+  This proposal takes the reflective walk, the one reader, the default for unknown members and the
+  integer rule. It leaves out the raw member and the two methods (Alternatives).
 - **Rust serde.** An enum is externally tagged by default: `{"Circle":{"radius":2.0}}`, and a
   variant with no data is `"Empty"`. Internal, adjacent and untagged forms are attributes, and
   untagged takes the first variant that deserializes. Swift's synthesized `Codable` writes an enum
@@ -500,9 +502,35 @@ It is Go's `json.Marshal`, which works from the value too. `Json.encode` is the 
 - **Converting on the way in**: `"80"` to `80`, `1` to `true`, a name matched whatever its case.
   Each makes two texts mean one value, and section 1 has it that a value never changes type without
   a visible conversion.
-- **Hooks**: a function on a type that the decoder calls, as Go's `UnmarshalJSON`. It needs a rule
-  for how the runtime finds the function. Two steps do the common cases in code the program can see,
-  at the price of a second reading.
+- **A raw member**, Go's `json.RawMessage`: a field of a type `Json.Raw` is not decoded and keeps
+  the member's text, which a second `Json.decode` reads once another member has said what it is. It
+  serves the case Two steps ends on, an array whose elements each carry a member that depends on
+  another, and both readings are of the text, so integers stay exact. It costs a type and a row in
+  the table. It reads every kind, so it shares a union with nothing but `null`. `Json.encode` has to
+  check that the text is JSON, and a fault in it is reported by the second call, with a path that
+  starts again at `$`. Open question 6.
+- **Hooks**, Go's `Marshaler` and `Unmarshaler`: a type gives its own form with two functions,
+  `func Money.toJson(m: Money): string` and
+  `func Money.fromJson(text: string): Result[Money, Error]`, which give and take JSON text as Go's
+  give and take bytes. The codec finds them among the functions of the type, which are fields of its
+  tag at run time (section 6, Functions on types). One mechanism then does several jobs this
+  proposal leaves to the program: a form of the type's choosing such as `"12.50 EUR"`, a check as
+  the value is read, a variant marked by a member, a name other than the declared one (open question
+  5), and the raw member above, which is a record and two functions over it, as `RawMessage` is in
+  Go (open question 6). What it costs:
+  - Only the writing half is an interface in Ant, `toJson(v: Self): string`. Go's `UnmarshalJSON`
+    fills in a zero value through a pointer, and Ant has neither, so reading has no value to call a
+    function on: `fromJson` is a function the library finds by its name.
+  - `String.from` and `Json.stringify` call no function of the value's type today, and the prelude
+    declares no interface. A name the library looks for would be new.
+  - `ant check` cannot follow a `Reflect.Type[T]` to the functions of the types it reaches, so a
+    wrong signature shows only when the call runs. Go has a `vet` check for the same mistake.
+  - A function belongs to the module that declares its type (section 6), so a hook serves a
+    program's own types and not the ones it imports.
+  - `Json.stringify` would call `toJson` too, as `json.Marshal` does, or the two writers part
+    further.
+  - The round trip becomes the program's promise, and a type with a hook reads every kind, as the
+    raw member does.
 - **One spelling per member on the way in**: `"Start"` only for a member with no fields, the object
   only for one with fields. The first draft. It made a first field with a default a change neither
   side could read, where the same change to a plain record is harmless.
@@ -576,7 +604,13 @@ It is Go's `json.Marshal`, which works from the value too. `Json.encode` is the 
    from a type to its name, given to both functions, lets the importing program choose, and every
    call that reads or writes the format then has to be given the same table. Leaning: neither yet.
    Refuse the clash, wrap, and see what programs run into.
-6. **Measure before accepting.** The benchmark behind the numbers in Motivation should run against a
+6. **A way out for the cases the rules do not reach.** Two steps does not reach an array whose
+   elements each carry a member that depends on another, which is what a list of webhook events or a
+   JSON-RPC batch is; there the program narrows a tree by hand, with its numbers already `float64`.
+   A raw member or hooks would reach it (Alternatives), and neither is in the design. Leaning:
+   decide once the prototype is measured, since both can be added without breaking a program. If one
+   is added, hooks, since the raw member is a few lines over them and they answer question 5 too.
+7. **Measure before accepting.** The benchmark behind the numbers in Motivation should run against a
    prototype of the decoder. The expectation to test is that it runs at or under the hand-written
    decoders, since the work per node is the scanner's plus one builder call. A script reads one
    small config once, so the measurement includes that case, where working the type out is most of
