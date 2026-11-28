@@ -179,11 +179,13 @@ An object is read into a record type as a record literal with the same entries w
   left out. `port: int = 8080` may be left out, and `"port": null` is `Err`, since `null` is not an
   `int`.
 - A member that names no field is skipped, so a server may add a field without breaking its clients.
-  Its value is still read as JSON: malformed text, a repeated name or nesting too deep inside it is
-  `Err` all the same, so which texts are JSON never depends on the type. With `strict: true` the
-  member is `Err`, in every record the call reads: `$.servres: unknown field of Config`. That is the
-  literal's own rule, and the one for a file a person edits, where `"prot": 9000` would otherwise
-  leave `port` at its default and say nothing.
+  Its value is still read as JSON: malformed text, a repeated name, an unpaired surrogate or nesting
+  too deep inside it is `Err` all the same, so which texts are JSON never depends on the type. A
+  number there is checked for its form only, since no type gives it a range:
+  `{"method": "x", "unused": 1e400}` reads at `{ method: string }`, as it does in Go. With
+  `strict: true` the member is `Err`, in every record the call reads:
+  `$.servres: unknown field of Config`. That is the literal's own rule, and the one for a file a
+  person edits, where `"prot": 9000` would otherwise leave `port` at its default and say nothing.
 
 A record is written as `Json.stringify` writes it: every field, in declaration order. No field is
 left out for being `null` or equal to its default.
@@ -197,8 +199,10 @@ identifiers (`content-type`, `$ref`), is a `Map`.
 
 A JSON number is read into a number type as Go's `encoding/json` reads it.
 
-- A float type takes any number, rounded to the nearest value the type has. A number beyond the
-  type's range is `Err`: `1e400` at a `float64`, `1e39` at a `float32`.
+- A float type takes any number, rounded to the nearest value the type has. One that rounds past the
+  type's largest value is `Err`: `1e400` at a `float64`, `1e39` at a `float32`. The rounding comes
+  first, so `1.7976931348623158e308` is the largest `float64` and `1.7976931348623159e308` is `Err`.
+  A number too small for the type is `0.0` or the nearest value it has.
 - An integer type takes a number written as an integer, with no fraction and no exponent, in the
   type's range. The digits are the value, so every `int64` and `uint64` reads back exactly:
   `Json.decode("9007199254740993", type(int))` is `Ok` of `9007199254740993`. A number written any
@@ -236,7 +240,8 @@ Two members that read one kind cannot be told apart, since both are written alik
 `UserId | string`, `int | float64`, `Time.Instant | Time.PlainDate`, `Array[int] | Set[int]`,
 `Config | Map[string, int]`. Such a union has no JSON form (see No JSON form). The rule cannot be
 "the first member that fits": a union's members are a set, and `int | null` and `null | int` are one
-type (section 4, Types as values).
+type (section 4, Types as values). Two record types are the one exception, and together they read
+two kinds, objects and strings (Tagged unions).
 
 ### Tagged unions
 
@@ -270,13 +275,21 @@ type `Circle` or `Circle | null`, and `{"Circle":{"radius":2.0}}` in a field of 
 
 - **The name** is the declaration's, as `String.from` of its `Reflect.Decl` gives it (section 11,
   Reflect, Names): the name written after `type`, with its owner for a prelude type. `Ok[int]` is
-  `"Ok"` and `Error.NotExist` is `"Error.NotExist"`.
+  `"Ok"` and `Error.NotExist` is `"Error.NotExist"`. Type arguments are not in the name and need not
+  be, since two instances of one record never share a union: `Box[int] | Box[string]` is a compile
+  error (section 4, Unions).
 - **Imported members** are written the same. A union lists its members, so they may come from any
   module, and nothing is registered. A `Circle` imported as `Shapes.Circle`, or under another name
   with `{ Circle: Round }`, is still `"Circle"`. The module is not in the name, since a module is
-  known only by its file path (section 10), so moving a type to another file changes no text. Two
-  members with one name, `A.Circle | B.Circle` from two modules, have no JSON form. A program that
-  can rename neither wraps one in a record of its own, `type OtherCircle = { circle: B.Circle }`.
+  known only by its file path (section 10), so moving a type to another file changes no text.
+- **One name twice.** Two members with one name, `A.Circle | B.Circle` from two modules, have no
+  JSON form. The clash is within one union only: `type Scene = { left: A.Circle, right: B.Circle }`
+  is fine, since each field's type says which record to build, and two unions may each have a
+  `"Circle"`. A program that can rename neither wraps one in a record of its own,
+  `type OtherCircle = { circle: B.Circle }`, and `A.Circle | OtherCircle` writes it one level
+  deeper, as `{"OtherCircle":{"circle":{"radius":2.0}}}`. That serves a format the program chooses.
+  It cannot give a format that is already fixed, such as `{"OtherCircle":{"radius":2.0}}` (open
+  question 5).
 - **Enumerations** fall out: `Level` is `"Debug"` or `"Info"`. The name is matched exactly. A
   document that spells it `"debug"` is read into a `string` or a named primitive over one.
 - **Reading** takes one more spelling than writing gives, as it does for a `Duration`. The name
@@ -348,18 +361,24 @@ type Event = { type: string, branch: string | null = null, forkee: string | null
 let events = try Json.decode(body, type(Array[Event]))
 ```
 
+The type then no longer says that a push has a `branch`, so the program checks that itself. And
+every field is read in every element: a `forkee` of the wrong type is `Err` in a push too.
+
 That stops where two variants give one name two shapes, such as an object `data` whose fields depend
 on `type`. That member is a `Json.Value`, and the program narrows the tree with `is`, as it does
-today. No function reads a tree into a type (Alternatives).
+today. No function reads a tree into a type (Alternatives). Writing the tree back to text and
+reading that at a type is no way around it, though it is in Go: the tree holds `1.0` for `1`,
+`Json.stringify` writes it so, and an integer field refuses it.
 
 ### Errors
 
-A text that is not JSON is `Err` with the message `Json.parse` has for it today. A text that does
-not fit the type is `Err` with the path of the value, what the type wants and what the text has:
+Where the text is malformed, the `Err` has the message `Json.parse` has for it today. Where it does
+not fit the type, the `Err` has the path of the value, what the type wants and what the text has:
 
 ```
 $.servers[1].port: want int, got "9000"
 $.servers[1].port: want int, got 80.5
+$.ratio: want float64, got 1e400
 $.servers[1]: missing field host
 $.servers[1].tags: want Array[string], got an object
 $.level: Level has no member named "debug"
@@ -509,12 +528,15 @@ It is Go's `json.Marshal`, which works from the value too. `Json.encode` is the 
 ## Spec changes
 
 - `stdlib.md`, Json: `Json.parse` out, the two signatures in. The paragraphs on the text (repeated
-  names, nesting, surrogates, numbers out of range) stay and describe `Json.decode`. This design
-  replaces the sentences that send a program to a function per type or to `Reflect`.
+  names, nesting, surrogates) stay and describe `Json.decode`. The sentence on a number too large
+  for a `float64` moves to the rule for float types, since a skipped number has no range, and its
+  message becomes a path and `want float64, got 1e400`. This design replaces the sentences that send
+  a program to a function per type or to `Reflect`.
 - `stdlib.md`, the opening paragraph: `Json.decode` and `Json.encode` join `Json.stringify` among
   the exceptions, since they panic on a type with no JSON form.
 - `ant-lang.md`: every `Json.parse` becomes a `Json.decode`. In section 8, `loadConfig` in `try` and
-  Wrapping errors ends in `Json.decode(text, type(Config))` in place of `Config.fromJson(json)`.
+  Wrapping errors ends in `Json.decode(text, type(Config), strict: true)` in place of
+  `Config.fromJson(json)`.
 - `ant-lang.md`, section 11, Reflect: the opening names `Json.decode` as the library's own policy
   for JSON. The rest stands: another format, or another policy for JSON, is still library code.
 
@@ -547,10 +569,13 @@ It is Go's `json.Marshal`, which works from the value too. `Json.encode` is the 
    JavaScript writes both as `1`. Leaning: refused; a field that takes both is a `float64`.
 5. **Names of the program's choosing.** The tag is the declared name, and the declaring module owns
    it: its author can rename it, two modules can pick the same one, and a document that spells it
-   `"circle"` or `"debug"` does not match. kotlinx.serialization answers all three with
-   `@SerialName`. Here it would be an annotation on a declaration, which `annotations.md` leaves
-   out, or a table from a type to its name given to both functions. Leaning: neither yet. Refuse the
-   clash, wrap, and see what programs run into.
+   `"circle"` or `"debug"` does not match. Two mechanisms would answer, for two different people. An
+   annotation on a declaration, which `annotations.md` leaves out, lets the author of a type fix its
+   name, as `@SerialName` does in kotlinx.serialization. It does nothing for a program that imports
+   two types it cannot edit; Kotlin keeps those apart by the package in the default name. A table
+   from a type to its name, given to both functions, lets the importing program choose, and every
+   call that reads or writes the format then has to be given the same table. Leaning: neither yet.
+   Refuse the clash, wrap, and see what programs run into.
 6. **Measure before accepting.** The benchmark behind the numbers in Motivation should run against a
    prototype of the decoder. The expectation to test is that it runs at or under the hand-written
    decoders, since the work per node is the scanner's plus one builder call. A script reads one
