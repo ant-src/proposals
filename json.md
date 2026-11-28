@@ -84,8 +84,13 @@ of each slot, which a function of the value alone cannot know.
   variant with no data is `"Empty"`. Internal, adjacent and untagged forms are attributes, and
   untagged takes the first variant that deserializes. Swift's synthesized `Codable` writes an enum
   with associated values in the same shape. This proposal takes the default form.
-- **kotlinx.serialization, System.Text.Json.** A discriminator member inside the object, `"type"` or
-  `"$type"`. See Alternatives.
+- **kotlinx.serialization.** A discriminator member inside the object, `"type"`, whose value is the
+  class's serial name: the fully qualified class name, unless `@SerialName("owned")` gives another.
+  A sealed class knows its subclasses. For an open one, each subclass is registered in a
+  `SerializersModule`, and a library exposes its module for a program to merge with its own. Two
+  classes with one name in a hierarchy throw when a value is written or read. Ant needs no registry,
+  since a union lists its members, and has no qualified name to fall back on (Tagged unions).
+- **System.Text.Json.** The same shape, with `"$type"`. See Alternatives.
 - **pydantic.** The type is the schema, as here. A field `x: int | None` with no default is
   required, as here. Its lax mode converts `"80"` to `80`; this proposal converts nothing.
 - **Zod.** The schema is a value, which Ant cannot take a type from. `z.union` tries the members in
@@ -265,8 +270,13 @@ type `Circle` or `Circle | null`, and `{"Circle":{"radius":2.0}}` in a field of 
 
 - **The name** is the declaration's, as `String.from` of its `Reflect.Decl` gives it (section 11,
   Reflect, Names): the name written after `type`, with its owner for a prelude type. `Ok[int]` is
-  `"Ok"` and `Error.NotExist` is `"Error.NotExist"`. Two members with one name,
-  `A.Circle | B.Circle` from two modules, have no JSON form.
+  `"Ok"` and `Error.NotExist` is `"Error.NotExist"`.
+- **Imported members** are written the same. A union lists its members, so they may come from any
+  module, and nothing is registered. A `Circle` imported as `Shapes.Circle`, or under another name
+  with `{ Circle: Round }`, is still `"Circle"`. The module is not in the name, since a module is
+  known only by its file path (section 10), so moving a type to another file changes no text. Two
+  members with one name, `A.Circle | B.Circle` from two modules, have no JSON form. A program that
+  can rename neither wraps one in a record of its own, `type OtherCircle = { circle: B.Circle }`.
 - **Enumerations** fall out: `Level` is `"Debug"` or `"Info"`. The name is matched exactly. A
   document that spells it `"debug"` is read into a `string` or a named primitive over one.
 - **Reading** takes one more spelling than writing gives, as it does for a `Duration`. The name
@@ -535,7 +545,13 @@ It is Go's `json.Marshal`, which works from the value too. `Json.encode` is the 
    only.
 4. **`int | float64`.** Refused as written. Ant's own text tells the two apart, `1` and `1.0`, but
    JavaScript writes both as `1`. Leaning: refused; a field that takes both is a `float64`.
-5. **Measure before accepting.** The benchmark behind the numbers in Motivation should run against a
+5. **Names of the program's choosing.** The tag is the declared name, and the declaring module owns
+   it: its author can rename it, two modules can pick the same one, and a document that spells it
+   `"circle"` or `"debug"` does not match. kotlinx.serialization answers all three with
+   `@SerialName`. Here it would be an annotation on a declaration, which `annotations.md` leaves
+   out, or a table from a type to its name given to both functions. Leaning: neither yet. Refuse the
+   clash, wrap, and see what programs run into.
+6. **Measure before accepting.** The benchmark behind the numbers in Motivation should run against a
    prototype of the decoder. The expectation to test is that it runs at or under the hand-written
    decoders, since the work per node is the scanner's plus one builder call. A script reads one
    small config once, so the measurement includes that case, where working the type out is most of
