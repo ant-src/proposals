@@ -10,7 +10,7 @@ of the text for later. `Json.parse` stays, as the short spelling of `Json.decode
 ```
 type Raw = string   // a JSON value kept as its text
 
-Json.decode[T](text: string, t: Reflect.Type[T], strict: bool = false): Result[T, Error]
+Json.decode[T](text: string, t: Reflect.Type[T], rejectUnknown: bool = false): Result[T, Error]
 Json.encode[T](t: Reflect.Type[T], value: T, indent: string = ""): string
 ```
 
@@ -33,13 +33,13 @@ let text = `{
   "servers": [{"host": "a.example"}, {"host": "b.example", "port": 9000}]
 }`
 
-let config = try Json.decode(text, type(Config), strict: true)
+let config = try Json.decode(text, type(Config), rejectUnknown: true)
 println(config.servers[0])        // Server{ host: "a.example", port: 8080, tags: [] }
 println(config.level is Debug)    // true
 
 Json.decode(`{"name": "prod", "servers": [{"host": "a", "port": "9000"}]}`, type(Config))
 // Err: $.servers[0].port: want int, got "9000" at line 1, column 52
-Json.decode(`{"name": "prod", "servers": [{"host": "a", "prot": 9}]}`, type(Config), strict: true)
+Json.decode(`{"name": "prod", "servers": [{"host": "a", "prot": 9}]}`, type(Config), rejectUnknown: true)
 // Err: $.servers[0].prot: unknown field of Server at line 1, column 44
 ```
 
@@ -77,15 +77,15 @@ of each slot, which a function of the value alone cannot know.
 
 - **Go `encoding/json`.** `json.Unmarshal` walks the Go type by reflection, and it is the only
   reader: a tree is what it gives at the type `any`. A member that names no field is ignored unless
-  the decoder is told to refuse it (`DisallowUnknownFields`, or `RejectUnknownMembers` in v2). An
-  integer field refuses `1.0`. A missing member leaves the zero value. `json.Marshal` writes from
-  the value, as `Json.stringify` does. Go has no sum types, so a part whose type depends on another
-  member is kept as a `json.RawMessage` and decoded in a second step. A type takes over its own form
-  with the methods `MarshalJSON` and `UnmarshalJSON`, which is how `RawMessage` itself is written.
-  One operation reads a tree and a type alike; the tokens are read apart from it, by
-  `Decoder.Token`, and in v2 by the package `jsontext`. This proposal takes the reflective walk, one
-  operation for trees and types, the default for unknown members, the integer rule and the raw
-  member. It leaves out the two methods (Alternatives).
+  the decoder is told to refuse it (`DisallowUnknownFields`, or `RejectUnknownMembers` in v2, where
+  the parameter's name comes from). An integer field refuses `1.0`. A missing member leaves the zero
+  value. `json.Marshal` writes from the value, as `Json.stringify` does. Go has no sum types, so a
+  part whose type depends on another member is kept as a `json.RawMessage` and decoded in a second
+  step. A type takes over its own form with the methods `MarshalJSON` and `UnmarshalJSON`, which is
+  how `RawMessage` itself is written. One operation reads a tree and a type alike; the tokens are
+  read apart from it, by `Decoder.Token`, and in v2 by the package `jsontext`. This proposal takes
+  the reflective walk, one operation for trees and types, the default for unknown members, the
+  integer rule and the raw member. It leaves out the two methods (Alternatives).
 - **Rust serde.** An enum is externally tagged by default: `{"Circle":{"radius":2.0}}`, and a
   variant with no data is `"Empty"`. Internal, adjacent and untagged forms are attributes, and
   untagged takes the first variant that deserializes. Swift's synthesized `Codable` writes a case
@@ -102,7 +102,7 @@ of each slot, which a function of the value alone cannot know.
   required, as here. Its lax mode converts `"80"` to `80`; this proposal converts nothing.
 - **Zod.** The schema is a value, which Ant cannot take a type from. `z.union` tries the members in
   order, `z.discriminatedUnion` reads a named member first, and unknown keys are dropped unless the
-  schema is `.strict()`, which is where the parameter name comes from.
+  schema is `.strict()`.
 - **TypeScript.** `JSON.parse(text) as Config` checks nothing, and every number is a double.
 
 ## The design
@@ -116,10 +116,10 @@ text as it is worded now. Two things change, for both: a repeated name is report
 is read (Errors), and a number too large for its type is a fault of the type, with a path (Numbers).
 It returns `Ok` of a new value of type `T`, or `Err` at the first fault it meets (Errors).
 
-`Json.parse(text)` stays, and is `Json.decode(text, type(Json.Value))`: `Json.Value` is a union
-like any other and is read by the rules for one (Unions). Go has it the same way, `Unmarshal` into
-`any`. One reader serves both, and `Json.parse` is the short spelling for a REPL, or for a document
-whose shape the program does not know yet.
+`Json.parse(text)` stays, and is `Json.decode(text, type(Json.Value))`: `Json.Value` is a union like
+any other and is read by the rules for one (Unions). Go has it the same way, `Unmarshal` into `any`.
+One reader serves both, and `Json.parse` is the short spelling for a REPL, or for a document whose
+shape the program does not know yet.
 
 `Json.encode(t, value)` returns the text of `value` as `t` describes it. The type comes first, since
 a call solves its type parameters left to right (section 4, Types as values), so
@@ -180,10 +180,10 @@ An object is read into a record type as a record literal with the same entries w
 - A field the object leaves out takes its default, evaluated as a literal evaluates it: afresh for
   each record, in the scope of its declaration (section 4, Field defaults). A field with no default
   must be there, and its absence is `Err`: `$.servers[0]: missing field host`.
-- When the object ends, the decoder first checks that every field with no default is there, and
-  only then evaluates the defaults of the fields left out, in declaration order, as
-  `Reflect.makeRecord` does. A record with a field missing is `Err` before any of its defaults runs,
-  and the field reported is the first missing one in declaration order.
+- When the object ends, the decoder first checks that every field with no default is there, and only
+  then evaluates the defaults of the fields left out, in declaration order, as `Reflect.makeRecord`
+  does. A record with a field missing is `Err` before any of its defaults runs, and the field
+  reported is the first missing one in declaration order.
 - A default is code of the program. It may give a value the program shares, as
   `tags: Array[string] = shared` does in a literal. One that panics leaves the call as a panic. And
   one that has run is not undone when a later part of the text fails, so an `Err` does not mean that
@@ -197,8 +197,7 @@ An object is read into a record type as a record literal with the same entries w
   too deep inside it is `Err` all the same, so which texts are JSON never depends on the type. A
   number there is checked for its form only, since no type gives it a range:
   `{"method": "x", "unused": 1e400}` reads at `type Head = { method: string }`, as it does in Go.
-  With
-  `strict: true` the member is `Err`, in every record the call reads:
+  With `rejectUnknown: true` the member is `Err`, in every record the call reads:
   `$.servres: unknown field of Config`. That is the literal's own rule, and the one for a file a
   person edits, where `"prot": 9000` would otherwise leave `port` at its default and say nothing.
 
@@ -271,8 +270,8 @@ two kinds, objects and strings (Tagged unions).
 ### Tagged unions
 
 Records are the exception. A named primitive has a name too, but it is written as its base
-everywhere, as a map key included, and a reader in another language sees a plain number or string;
-a tag around it only in some unions would be a third form for one value, and `Meters | Feet` over
+everywhere, as a map key included, and a reader in another language sees a plain number or string; a
+tag around it only in some unions would be a third form for one value, and `Meters | Feet` over
 `float64` has no JSON form instead. A record already stands for an object, and an enumeration has no
 form but its names. In a union with two or more record members the tag alone tells them apart
 (section 4, Tagged unions), so the JSON form of each carries it:
@@ -325,8 +324,8 @@ type `Circle` or `Circle | null`, and `{"Circle":{"radius":2.0}}` in a field of 
   alone is the member with nothing given, so it reads any member that a literal could build with no
   entries, one whose fields all have defaults: with `type Retry = { times: int = 3 }`, `"Retry"` is
   `Retry{}`. And the object form reads a member with no fields, `{"Empty":{}}`. The object has
-  exactly one member, and `strict` does not bear on that: two members, none, or a name the union
-  does not have are `Err`.
+  exactly one member, and `rejectUnknown` does not bear on that: two members, none, or a name the
+  union does not have are `Err`.
 - **Beside them.** A union of two or more records reads objects and strings, whichever of its
   members have fields. So it holds no `Map` and no other member that reads a string, and a member
   that gains or loses a field never takes the union's JSON form away. `Shape | null` and
@@ -358,8 +357,9 @@ The tag makes the shape of a union part of the format, in three ways.
 - **A first field** on a member that had none changes what is written, from `"Start"` to
   `{"Start":{"urgent":false}}`. When the field has a default, both sides still read each other. The
   new program reads the old text, since the name alone is the member with nothing given. The old
-  program reads the new text unless it is strict, since the object form reads its empty `Start` and
-  the member `urgent` is skipped. That is what adding a field with a default does to any record.
+  program reads the new text unless it rejects unknown members, since the object form reads its
+  empty `Start` and the member `urgent` is skipped. That is what adding a field with a default does
+  to any record.
 
 ### Two steps
 
@@ -429,8 +429,8 @@ and reading that at a type is no way around it, though it is in Go: the tree hol
 
 **Keep the part as text.** A slot of type `Json.Raw` is not read into a value. The decoder checks
 that it is JSON, as it checks a member it skips, and keeps its text from its first character to its
-last, white space and number spellings as written. The program reads it at its own type once
-another member has said which:
+last, white space and number spellings as written. The program reads it at its own type once another
+member has said which:
 
 ```ant
 type Event = { type: string, data: Json.Raw }
@@ -498,10 +498,10 @@ whether the text is malformed there or does not fit the type. A field left out i
 object ends. So `{"port": "x", "other": }` at a record with `port: int` is `Err` for `$.port`, and
 the malformed member after it is never reached.
 
-A repeated name is a fault at the name, and so is an unknown field under `strict`: each is reported
-before the member's value is read. `Json.parse` today reports a repeated name after the value, so
-for `{"a": 1, "a": x}` it reports the malformed `x`. Under this proposal it reports the repeated
-name, as `Json.decode` does at every type.
+A repeated name is a fault at the name, and so is an unknown field under `rejectUnknown`: each is
+reported before the member's value is read. `Json.parse` today reports a repeated name after the
+value, so for `{"a": 1, "a": x}` it reports the malformed `x`. Under this proposal it reports the
+repeated name, as `Json.decode` does at every type.
 
 ### No JSON form
 
@@ -520,8 +520,8 @@ Json.decode: Json.Raw | null: Json.Raw reads every kind of JSON value, null incl
 ```
 
 The fifth is `A.Circle | B.Circle`. That union renders as `Circle | Circle`, which tells the reader
-nothing, so the message names the field that holds it and the file and line of each declaration:
-two blocks of one file may each declare a `Circle` (section 4, Type declarations).
+nothing, so the message names the field that holds it and the file and line of each declaration: two
+blocks of one file may each declare a `Circle` (section 4, Type declarations).
 
 A panic and not an `Err`, because the fault is in the program and no input changes it: the call
 panics every time it is reached with that type, so any test that reaches it finds it. `ant check`
@@ -629,8 +629,8 @@ will reach for it, and its text stops reading back the first time a union of rec
 - **Converting on the way in**: `"80"` to `80`, `1` to `true`, a name matched whatever its case.
   Each makes two texts mean one value, and section 1 has it that a value never changes type without
   a visible conversion.
-- **Hooks before a raw member.** Hooks, below, would make `Json.Raw` a record and two functions
-  over it, as `RawMessage` is in Go. But a raw member has one narrow job, to keep a valid JSON value
+- **Hooks before a raw member.** Hooks, below, would make `Json.Raw` a record and two functions over
+  it, as `RawMessage` is in Go. But a raw member has one narrow job, to keep a valid JSON value
   until its type is known, and needs no lookup of functions, no check of their signatures and no
   rule for how a hook meets the dispatch of a union.
 - **Hooks**, Go's `Marshaler` and `Unmarshaler`: a type gives its own form with two functions,
@@ -699,7 +699,7 @@ will reach for it, and its text stops reading back the first time a union of rec
   expression and the reflection functions" adds the library functions that take a type value, such
   as `Json.decode` and `Json.encode`.
 - `ant-lang.md`, section 8: `loadConfig` in `try` and Wrapping errors ends in
-  `Json.decode(text, type(Config), strict: true)` in place of `Config.fromJson(json)`.
+  `Json.decode(text, type(Config), rejectUnknown: true)` in place of `Config.fromJson(json)`.
 - `ant-lang.md`, section 11, Reflect: the opening names `Json.decode` as the library's own policy
   for JSON. The rest stands: another format, or another policy for JSON, is still library code.
 
@@ -716,11 +716,12 @@ will reach for it, and its text stops reading back the first time a union of rec
 
 ## Open questions
 
-1. **Unknown members.** Skipped unless `strict: true`, as written, so that a client survives a
-   server that adds a field. The other default catches a misspelled key in a config file without the
-   author asking for it, and matches the record literal. Neither failure is loud: a client that
+1. **Unknown members.** Skipped unless `rejectUnknown: true`, as written, so that a client survives
+   a server that adds a field. The other default catches a misspelled key in a config file without
+   the author asking for it, and matches the record literal. Neither failure is loud: a client that
    breaks on a new field breaks in production, and `"prot": 9000` beside a default says nothing at
-   all. Leaning: as written, with `strict: true` in every example that reads a file a person edits.
+   all. Leaning: as written, with `rejectUnknown: true` in every example that reads a file a person
+   edits.
 2. **The tag's form.** `{"Circle":{"radius":2.0}}` as written, or `{"$type":"Circle","radius":2.0}`.
    The second is closer to what TypeScript and OpenAPI clients expect; the first needs no reserved
    name and no reading ahead. Leaning: as written.
