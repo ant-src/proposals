@@ -363,14 +363,29 @@ type Event = { type: string, branch: string | null = null, forkee: string | null
 let events = try Json.decode(body, type(Array[Event]))
 ```
 
-The type then no longer says that a push has a `branch`, so the program checks that itself. And
-every field is read in every element: a `forkee` of the wrong type is `Err` in a push too.
+The same goes one level down. An object `data` whose fields depend on `type` is a record of the
+fields of every variant, and each is read at its own type, so a 64-bit `id` is exact:
 
-That stops where two variants give one name two shapes, such as an object `data` whose fields depend
-on `type`. That member is a `Json.Value`, and the program narrows the tree with `is`, as it does
-today. No function reads a tree into a type (Alternatives). Writing the tree back to text and
-reading that at a type is no way around it, though it is in Go: the tree holds `1.0` for `1`,
-`Json.stringify` writes it so, and an integer field refuses it.
+```ant
+type Data = {
+  branch: string | null = null,
+  commits: int | null = null,
+  forkee: string | null = null,
+  id: int | null = null,
+}
+type Event = { type: string, data: Data }
+```
+
+The type then no longer says that a push has a `branch`, so the program checks that itself as it
+builds its own `Push` from the record. And every field is read in every element: a `forkee` of the
+wrong type is `Err` in a push too.
+
+That stops where two variants give one name two types that read one kind of JSON, and no one type
+holds both: a record in one and a `Map` of the document's own names in another. That member is a
+`Json.Value`, and the program narrows the tree with `is`, as it does today. No function reads a tree
+into a type (Alternatives). Writing the tree back to text and reading that at a type is no way
+around it, though it is in Go: the tree holds `1.0` for `1`, `Json.stringify` writes it so, and an
+integer field refuses it.
 
 ### Errors
 
@@ -503,12 +518,12 @@ It is Go's `json.Marshal`, which works from the value too. `Json.encode` is the 
   Each makes two texts mean one value, and section 1 has it that a value never changes type without
   a visible conversion.
 - **A raw member**, Go's `json.RawMessage`: a field of a type `Json.Raw` is not decoded and keeps
-  the member's text, which a second `Json.decode` reads once another member has said what it is. It
-  serves the case Two steps ends on, an array whose elements each carry a member that depends on
-  another, and both readings are of the text, so integers stay exact. It costs a type and a row in
-  the table. It reads every kind, so it shares a union with nothing but `null`. `Json.encode` has to
-  check that the text is JSON, and a fault in it is reported by the second call, with a path that
-  starts again at `$`. Open question 6.
+  the member's text, which a second `Json.decode` reads once another member has said what it is. In
+  an array whose elements each carry a member that depends on another, it reads each variant at its
+  own type, where Two steps has one record for all of them. It costs a type and a row in the table.
+  It reads every kind, so it shares a union with nothing but `null`. `Json.encode` has to check that
+  the text is JSON, and a fault in it is reported by the second call, with a path that starts again
+  at `$`. Open question 6.
 - **Hooks**, Go's `Marshaler` and `Unmarshaler`: a type gives its own form with two functions,
   `func Money.toJson(m: Money): string` and
   `func Money.fromJson(text: string): Result[Money, Error]`, which give and take JSON text as Go's
@@ -604,12 +619,14 @@ It is Go's `json.Marshal`, which works from the value too. `Json.encode` is the 
    from a type to its name, given to both functions, lets the importing program choose, and every
    call that reads or writes the format then has to be given the same table. Leaning: neither yet.
    Refuse the clash, wrap, and see what programs run into.
-6. **A way out for the cases the rules do not reach.** Two steps does not reach an array whose
-   elements each carry a member that depends on another, which is what a list of webhook events or a
-   JSON-RPC batch is; there the program narrows a tree by hand, with its numbers already `float64`.
-   A raw member or hooks would reach it (Alternatives), and neither is in the design. Leaning:
-   decide once the prototype is measured, since both can be added without breaking a program. If one
-   is added, hooks, since the raw member is a few lines over them and they answer question 5 too.
+6. **A type per variant in a foreign format.** For an array whose elements each carry a member that
+   depends on another, as a list of webhook events or a JSON-RPC batch does, Two steps has one
+   record with the fields of every variant. It reads the text exactly, but it describes no one
+   variant: the program checks which fields are there and builds the variant itself. A raw member or
+   hooks would let the decoder read each variant at its own type (Alternatives), and neither is in
+   the design. Leaning: decide once the prototype is measured, since both can be added without
+   breaking a program. If one is added, hooks, since the raw member is a few lines over them and
+   they answer question 5 too.
 7. **Measure before accepting.** The benchmark behind the numbers in Motivation should run against a
    prototype of the decoder. The expectation to test is that it runs at or under the hand-written
    decoders, since the work per node is the scanner's plus one builder call. A script reads one
