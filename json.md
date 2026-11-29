@@ -204,12 +204,16 @@ A JSON number is read into a number type as Go's `encoding/json` reads it.
 - A float type takes any number, rounded to the nearest value the type has. One that rounds past the
   type's largest value is `Err`: `1e400` at a `float64`, `1e39` at a `float32`. The rounding comes
   first, so `1.7976931348623158e308` is the largest `float64` and `1.7976931348623159e308` is `Err`.
-  A number too small for the type is `0.0` or the nearest value it has.
+  A number too small for the type is `0.0` or the nearest value it has. A `float32` is rounded once,
+  from the decimal text, as Go's `ParseFloat(s, 32)` rounds it. Read through a `float64` it is
+  rounded twice, and `1.0000000596046447753906250000000000000000001` comes out as `1.0` where the
+  nearest `float32` is `1.0000001`.
 - An integer type takes a number written as an integer, with no fraction and no exponent, in the
   type's range. The digits are the value, so every `int64` and `uint64` reads back exactly:
   `Json.decode("9007199254740993", type(int))` is `Ok` of `9007199254740993`. A number written any
   other way is `Err` at an integer type, whatever its value: `1.0`, `1e3` and `80.5` alike, as
-  `$.port: want int, got 1.0`.
+  `$.port: want int, got 1.0`. An unsigned type takes no sign, so `-0` is `Err` at a `uint`, as in
+  Go; at an `int` it is `0`.
 
 That is the line Ant draws in source, where `1` is never a float and `1.0` never an `int` (section
 2, Literals), and the line its own writer keeps: `Json.stringify` writes an `int` as `1` and a float
@@ -401,17 +405,28 @@ $.servers[1].tags: want Array[string], got an object
 $.level: Level has no member named "debug"
 $.created: want Time.Instant, got "yesterday"
 $.limits["max-size"]: want int, got null
+$.shape: want Shape, got an empty object
+$.shape: want Shape, got an object of more than one member
+$.shape: missing field radius
 ```
 
+The last three are a tagged union's: an object with no member, one with two, and the name `"Circle"`
+alone where `Circle` has a field with no default.
+
 The path starts at `$`, a field or a key that is an identifier follows a `.`, any other key is in
-brackets as a JSON string, and an array index is in brackets. The type renders as `String.from`
-renders it, an alias by its name. A scalar is shown as its JSON text, and an array or an object by
-the word. `kind` is `null`.
+brackets as a JSON string, and an array index is in brackets. The name of a tagged member is a
+member of the text like any other, so it is in the path: `$.shape.Circle.radius`. The type renders
+as `String.from` renders it, an alias by its name. A scalar is shown as its JSON text, and an array
+or an object by the word. `kind` is `null`.
 
 The decoder reads the text once and stops at the first fault it meets, in the order of the text,
 whether the text is malformed there or does not fit the type. A field left out is reported when its
 object ends. So `{"port": "x", "other": }` at a record with `port: int` is `Err` for `$.port`, and
 the malformed member after it is never reached.
+
+A repeated name is a fault at the name, and so is an unknown field under `strict`: each is reported
+before the member's value is read. `Json.parse` reports a repeated name after the value, so for
+`{"a": 1, "a": x}` it reports the malformed `x`, and `Json.decode` reports the repeated name.
 
 ### No JSON form
 
@@ -423,7 +438,13 @@ type that has none, before reading anything, with a message that names the type 
 Json.decode: Upload.data: Bytes has no JSON form
 Json.decode: UserId | string: UserId and string are both read from a JSON string
 Json.encode: Shape | Map[string, int]: Circle and Map[string, int] are both read from a JSON object
+Json.decode: Map[int, string] has no JSON form: a JSON name is a string, and int is not
+Json.decode: { x: int } has no JSON form: an anonymous record type has none
+Json.decode: Scene.shape: two members are named Circle, declared in a.ant and b.ant
 ```
+
+The last is `A.Circle | B.Circle`. That union renders as `Circle | Circle`, which tells the reader
+nothing, so the message names the field that holds it and the file of each declaration.
 
 A panic and not an `Err`, because the fault is in the program and no input changes it: the call
 panics every time it is reached with that type, so any test that reaches it finds it. `ant check`
@@ -573,8 +594,8 @@ It is Go's `json.Marshal`, which works from the value too. `Json.encode` is the 
 - `stdlib.md`, Json: `Json.parse` out, the two signatures in. The paragraphs on the text (repeated
   names, nesting, surrogates) stay and describe `Json.decode`. The sentence on a number too large
   for a `float64` moves to the rule for float types, since a skipped number has no range, and its
-  message becomes a path and `want float64, got 1e400`. This design replaces the sentences that send
-  a program to a function per type or to `Reflect`.
+  message becomes a path and `want float64, got 1e400`, at `Json.Value` too. This design replaces
+  the sentences that send a program to a function per type or to `Reflect`.
 - `stdlib.md`, the opening paragraph: `Json.decode` and `Json.encode` join `Json.stringify` among
   the exceptions, since they panic on a type with no JSON form.
 - `ant-lang.md`: every `Json.parse` becomes a `Json.decode`. In section 8, `loadConfig` in `try` and
