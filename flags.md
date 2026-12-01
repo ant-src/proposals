@@ -1,31 +1,35 @@
-# Proposal: flags, typed keys over Go's rules
+# Proposal: flags, a record type read from the command line
 
-2026-11-11, revised 2026-11-30 · draft
+2026-12-01 · draft · needs `annotations.md`
 
 ## Summary
 
-A `Flags` namespace in the standard library that reads a script's command line. Each declaration
-returns a `Flags.Key[T]`, and reading a value with it is checked by the compiler, so a misspelled
-flag or a wrong type does not compile. A value is read by a converter, which is an ordinary
-function, so any type and any validation is a function too, and positional arguments are declared
-beside the flags. The command-line rules and the usage text are those of Go's `flag` package, so the
-spec states them by pointing at Go, and `parseOrExit` exits as Go's `ExitOnError` does. It leaves
-out shell completion, environment fallbacks, value sources, counters, and GNU syntax. Each of those
-can come later without changing what is here.
+A script declares its flags as a named record type and reads the command line into it with
+`Flag.parse`, as it reads JSON into one with `Json.decode`. A field is a flag: its name is the
+flag's name, its type says how the value is read, and its default is the flag's default. A field
+annotation, `@Flag{ alias, help }`, gives the flag a second name and a line of help, and
+`@Flag.Args` marks the field that takes the arguments after the flags. The result is a value of the
+script's own type, read as `opts.width`, so a misspelled flag or a wrong type does not compile, and
+no new kind of value is added to the language.
+
+The command-line rules and the usage text are those of Go's `flag` package, so the spec states them
+by pointing at Go, and `parseOrExit` exits as Go's `ExitOnError` does. It leaves out shell
+completion, environment variables on a flag, counters, and GNU syntax.
 
 ```ant
 #!/usr/bin/env ant
 
-let cli = Flags.new(description: "Resize images.")
-let width = cli.option("width", Flags.int, 800, alias: "w", help: "target width in `px`")
-let quality = cli.option("quality", Flags.int, 85, help: "JPEG quality, 1 to 100")
-let force = cli.flag("force", alias: "f", help: "overwrite existing files")
-let files = cli.arguments("file", Flags.string, min: 1)
+type Options = {
+  width: int = 800 @Flag{ alias: "w", help: "target width in `px`" },
+  quality: int = 85 @Flag{ help: "JPEG quality, 1 to 100" },
+  force: bool = false @Flag{ alias: "f", help: "overwrite existing files" },
+  files: Array[string] @Flag.Args,
+}
 
-var args = cli.parseOrExit()
+let opts = Flag.parseOrExit(type(Options), header: "usage: resize.ant [flags] file...\nResize images.\n")
 
-for path in args.get(files) {           // Array[string]
-  resize(path, args.get(width), overwrite: args.get(force))   // int, bool
+for path in opts.files {
+  resize(path, opts.width, quality: opts.quality, overwrite: opts.force)
 }
 ```
 
@@ -44,6 +48,10 @@ $ ./resize.ant -widht 10 a.png
 flag provided but not defined: -widht
 usage: resize.ant [flags] file...
 ...
+$ ./resize.ant -w 10
+missing files
+usage: resize.ant [flags] file...
+...
 $ echo $?
 2
 ```
@@ -58,317 +66,330 @@ from it. So each script does it by hand:
    with a value and no `--`, and a misspelled `-verbos` is dropped in silence.
 2. **Values are converted by hand.** Each number is a `String.toInt`, a test for `null`, a message
    and an `Os.exit`, worded differently in every script.
-3. **Help is a string.** The usage line is text the script keeps in step with its code, and `-h`
-   works only where the script tests for it.
-4. **A name is text.** A script that collects its options into a map reads them back by string, so a
-   typo in a name is found at run time, on the path that reads it.
+3. **Help is a string.** The usage text is kept in step with the code by hand, and `-h` works only
+   where the script tests for it.
+
+`Json.decode` already answers the same question for JSON: the record type is the schema. Its field
+names, types and defaults say what is read, a field with no default must be there, and the result is
+a value of the program's own type. The command line is the same problem with a flatter input, so it
+takes the same answer. One type can then be read from a config file and from the command line, and
+checked by a validation library over field annotations, without being declared three times.
 
 ## Prior art
 
 - **Go `flag`.** `flag.Int("jobs", 4, "usage")` declares a flag and returns a `*int` that `Parse`
   fills. `-x` and `--x` are one flag, a value follows `=` or is the next argument, a boolean flag
-  takes one only after `=`, and parsing stops at the first argument that is not a flag, so there are
-  no clusters and no options after operands. `PrintDefaults` writes an entry per flag, sorted by
-  name, and `ExitOnError` exits 2 on bad input and 0 on `-h`. The operands are `Args()`, an array
-  the program checks itself. This proposal takes the rules, the entry format, the messages and the
-  exit statuses. It leaves the pointer (Alternatives) and the sorted order.
-- **Python `argparse`.** `add_argument("--jobs", type=int, default=4)` declares, and the result is a
-  namespace read as `args.jobs`, a name looked up at run time. `type` is any function from the
-  string, positional arguments are declared as options are, with `nargs` for how many, and the
-  syntax is GNU's: clusters, options after operands, abbreviations. This proposal takes the
-  converter as a function and the declared positional arguments, and leaves the syntax and the
-  lookup by name.
-- **Rust `clap` and Swift `ArgumentParser`.** The flags are the fields of a struct, with attributes
-  or property wrappers for the names and the help, and parsing returns the struct, so a read is a
-  field read. It needs annotations on fields, which Ant does not have (Alternatives).
+  takes one only after `=`, and parsing stops at the first argument that is not a flag. `-h` is
+  `ErrHelp`, `PrintDefaults` writes an entry per flag, sorted by name, and `ExitOnError` exits 2 on
+  bad input and 0 on `-h`. The operands are `Args()`. This proposal takes the rules, the entry
+  format, the messages and the exit statuses. It leaves the pointers and the sorted order.
+- **Rust `clap` (derive) and Swift `ArgumentParser`.** The flags are the fields of a struct, with
+  attributes or property wrappers for short names and help, and parsing returns the struct. This is
+  the shape taken here, with field annotations in the place of attributes.
+- **Python `argparse` and `pydantic-settings`.** `argparse` reads into a namespace looked up by name
+  at run time. `pydantic-settings` reads a model's fields from the command line, the environment and
+  files in layers, which the `defaults` parameter does here with ordinary code.
 - **Node `util.parseArgs`.** One config object lists the options, each a `string` or a `boolean`,
-  and the result is `values` and `positionals`. Numbers and help are the program's work. It shows
-  the floor: with less than this proposal, scripts still convert and print usage by hand.
+  and numbers and help are the program's work. It shows the floor: with less than this proposal,
+  scripts still convert and print usage by hand.
 
 ## Decisions
 
-| Decision                                                     | Why                                                                                                         |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `Flags.Key[T]`, `values.get(key)`                            | The compiler checks a flag's name and type, where a getter by name, `args.int("port")`, checks at run time  |
-| Converters `func(string): Result[T, Error]`                  | Any type, and validation is an ordinary function; library functions of that type are converters as they are |
-| Declared positional arguments, `min`                         | "At least one file" is the check every script writes by hand                                                |
-| `parseOrExit`, exit 2                                        | The common path is one line, with the status a shell expects for bad usage                                  |
-| Go's syntax: `-x` is `--x`, stop at first operand            | Fewer rules, stated by reference; subcommands need nothing more                                             |
-| Go's usage format, in declaration order                      | No new format to specify; the author's order is better than Go's sorted one                                 |
-| `alias` instead of short names                               | Under Go's rules `-j` and `--j` are one flag, so a second name is all a short name is                       |
-| No completion, `env`, `source`, `count`, `required`, `isSet` | Each is its own design; see Non-goals                                                                       |
+| Decision                                                  | Why                                                                                               |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| A named record type is the schema                         | `Json.decode` made it the way Ant reads outside data; a read is `opts.width`, checked             |
+| No default means required                                 | The record literal's rule and `Json.decode`'s; a field with a default is optional                 |
+| `@Flag{ name, alias, help }`, one annotation type         | A field has no place for help or a second name; annotations are that place                        |
+| `@Flag.Args` on an `Array` field                          | Operands land in the record; no default means at least one, the check scripts write by hand       |
+| `parse` returns `T \| Flag.Help`                          | The checker makes the caller handle `-h`; a `try` cannot turn it into an exit with status 1       |
+| `defaults: T`                                             | A config file or the environment layers under the command line with no `isSet` and no `env:`      |
+| A fixed set of field types                                | An annotation is a constant and cannot name a converter; anything else is a `string` read by code |
+| Go's syntax, messages and usage format, declaration order | Stated by reference; the author's order is better than Go's sorted one                            |
 
-## Declarations
-
-```
-type Flags                                    // a parser: its declarations, in order
-type Flags.Key[T]                             // one declaration's handle; get returns its T
-type Flags.Values                             // the result of one successful parse
-type Flags.Help = { text: string }            // a parse that asked for help, with the text to print
-type Flags.Outcome = Flags.Values | Flags.Help
-
-Flags.new(name: string = Path.base(Os.program()), description: string = ""): Flags
-
-Flags.flag(f: Flags, name: string, default: bool = false, alias: string = "", help: string = ""): Flags.Key[bool]
-Flags.option[T](f: Flags, name: string, convert: func(string): Result[T, Error], default: T, alias: string = "", help: string = ""): Flags.Key[T]
-Flags.optional[T](f: Flags, name: string, convert: func(string): Result[T, Error], alias: string = "", help: string = ""): Flags.Key[T | null]
-Flags.repeated[T](f: Flags, name: string, convert: func(string): Result[T, Error], alias: string = "", help: string = ""): Flags.Key[Array[T]]
-Flags.argument[T](f: Flags, name: string, convert: func(string): Result[T, Error]): Flags.Key[T]
-Flags.arguments[T](f: Flags, name: string, convert: func(string): Result[T, Error], min: int = 0, max: int | null = null): Flags.Key[Array[T]]
-
-Flags.string(s: string): Result[string, Error]   // always Ok
-Flags.int(s: string): Result[int, Error]         // String.toInt; Err "parse error"
-Flags.float(s: string): Result[float64, Error]   // String.toFloat; Err "parse error"
-Flags.bool(s: string): Result[bool, Error]       // Go's strconv.ParseBool; Err "parse error"
-```
-
-`Flags`, `Flags.Key[T]` and `Flags.Values` are opaque references, as a `Mutex` or a `Random` is:
-they have no fields, `is` does not accept them, `==` compares identity, and `Json.stringify` panics
-on them. `Flags.Help` is a named record, which is what tells the two members of a `Flags.Outcome`
-apart (Parsing and values). A declaration is a call on the parser, `cli.option(...)` for
-`Flags.option(cli, ...)`, which adds the flag and returns its key. `T` is solved from the converter,
-so `cli.option("jobs", Flags.int, 4)` is a `Flags.Key[int]`, and a default of another type is a
-compile error.
-
-- **`flag`** is a switch: `false` unless given, or `default`. It is a `bool` flag in Go's sense, so
-  `-force=false` turns off one that defaults to `true`.
-- **`option`** takes a value and has a default, the `T` that `get` returns when the command line
-  does not give it. The default is a value, not text: it is not converted, and the programmer makes
-  it valid.
-- **`optional`** takes a value and has none when absent: `get` returns `null`. A required flag is an
-  `optional` and an `if`, which names the flag in its own words.
-- **`repeated`** keeps every value given, in order: `-I a -I b` is `["a", "b"]`, and absent is `[]`.
-  Values are not split on commas.
-- **`argument`** is a required positional argument. **`arguments`** takes the rest, at least `min`
-  and at most `max` of them; `min: 0, max: 1` is an optional one. Positional declarations are taken
-  in order, and `arguments`, if present, is the last.
-
-`name` and `alias` are a flag's names without dashes: `alias: "j"` makes `-j` the same flag as
-`-jobs`. `help` is one line; a word in backquotes names the flag's value in the usage text, as in
-Go. A positional `name` is the word the usage line and its errors show.
-
-`Flags.int` reads what `String.toInt` reads, decimal digits after an optional sign. Go's `flag.Int`
-also takes `0x10`, `0b101` and `1_000` (Open questions).
-
-Declaration errors are bugs in the program, so they panic at the declaration, naming it: an empty
-name, a name or alias that starts with `-` or contains `=` or white space, a name or alias used
-twice in one parser, an `argument` after an `arguments`, a second `arguments`, `min < 0`, or
-`max < min`. A declaration on a parser that has already parsed panics too: the values of that parse
-hold nothing for its key, so `get` would have no answer. A parser parses as many times as it is
-called.
-
-## Parsing and values
+## The types
 
 ```
-Flags.parse(f: Flags, args: Array[string] = Os.args()): Result[Flags.Outcome, Error]
-Flags.parseOrExit(f: Flags, args: Array[string] = Os.args()): Flags.Values
-Flags.usage(f: Flags): string                      // the usage text, below
+type Flag = { name: string = "", alias: string = "", help: string = "" }   // a field annotation
+type Flag.Args = {}                                                          // a field annotation
+type Flag.Help = {}                                                          // a parse that asked for help
 
-Flags.get[T](v: Flags.Values, key: Flags.Key[T]): T
+Flag.parse[T](t: Reflect.Type[T], args: Array[string] = Os.args(), defaults: T | null = null): Result[T | Flag.Help, Error]
+Flag.parseOrExit[T](t: Reflect.Type[T], args: Array[string] = Os.args(), defaults: T | null = null, header: string = ""): T
+Flag.usage[T](t: Reflect.Type[T], defaults: T | null = null, header: string = ""): string
 ```
 
-`parse` prints nothing, exits nowhere, and reads no process state but its default argument. It
-returns `Ok` of `Flags.Values`, `Ok` of `Flags.Help` when the arguments asked for help, or `Err` on
-input the declarations reject. Each converter runs once per value given, left to right, and parsing
-stops at the first `Err`; a failed parse gives no partial values.
+All three types are ordinary named record types, so they need no row of their own in the language's
+kinds, and `Flag` is a type with functions and types declared on it as `Panic` is. They are the
+first annotation types the prelude declares.
 
-`parseOrExit` is Go's `ExitOnError` but for one stream: on `Help` it prints the text to standard
-output and exits 0, where Go writes it to standard error, because help that was asked for is the
-program's output and `tool -h | less` should page it. On `Err` it prints the message and the usage
-text to standard error and exits 2; otherwise it returns the values. It calls `Os.exit`, which skips
-deferred blocks, so a script that must clean up calls `parse` and decides:
+`T` is a named record type. Each of its fields is one of:
+
+- **A flag**, every field without `@Flag.Args`. Its name is the field's name, or the annotation's
+  `name` when that is not `""`; `alias`, when not `""`, is a second name for the same flag; `help`
+  is one line, and a word in backquotes names the flag's value in the usage text, as in Go.
+- **The operands**, the one field with `@Flag.Args`, of type `Array[E]` for a value type `E` below.
+  It takes every argument after the flags, each read as `E`.
+
+A record type with no `@Flag.Args` field takes no operands, and one given is `Err`.
+
+### Value types
+
+| Field type                              | Read as                                                                   | Value name in usage |
+| --------------------------------------- | ------------------------------------------------------------------------- | ------------------- |
+| `bool`                                  | a switch: `-force` is `true`; a value only after `=`, by Go's `ParseBool` | none                |
+| `int`, `int8` … `int64`                 | `String.toInt`: decimal digits after an optional sign; in range           | `int`               |
+| `uint8` … `uint64`                      | decimal digits, no sign; in range                                         | `uint`              |
+| `float32`, `float64`                    | `String.toFloat`; in range for `float32`                                  | `float`             |
+| `string`                                | the text as given                                                         | `string`            |
+| `Time.Duration`                         | `Time.parseDuration`, so `1h30m` as Go's `flag.Duration` reads it         | `duration`          |
+| another time type                       | its parse function, as `Json.decode` reads it from a string               | `value`             |
+| a named primitive over one of these     | as its base, given its tag                                                | as its base         |
+| `V \| null`, `V` one of these           | as `V`; absent is the default, usually `null`                             | as `V`              |
+| `Array[V]`, `V` one of these but `bool` | every value given, in order: `-I a -I b` is `["a", "b"]`                  | as `V`              |
+
+A value that `V` does not read is `Err` with Go's message,
+`invalid value "x" for flag -jobs: parse error`, or `value out of range` in place of `parse error`
+for a number that does not fit. An `Array` flag given on the command line replaces its default
+rather than adding to it, and values are not split on commas.
+
+Any other field type, a record, a map, a set, `Bytes`, a union but `V | null`, is a bug in the
+program, and so is an annotation that cannot apply. The three functions panic on them at the call,
+naming the type and the field, as `Json.decode` panics on a type with no JSON form:
+
+- `T` is not a named record type, or a field's type is not in the table;
+- a name or alias is empty after `name`, starts with `-`, or contains `=` or white space;
+- two flags share a name or alias;
+- `@Flag.Args` on a field that is not an `Array`, on two fields, or with `@Flag` on the same field.
+
+The analysis of `T` is done once per type and kept for the run, as `Json.decode` keeps its own, so
+the checks cost one pass however often a type is parsed.
+
+### Required and default
+
+A field with a default is optional: absent from the command line, it takes its default, evaluated
+afresh for each parse, as a record literal evaluates it. A field with no default is required, as in
+a literal and in `Json.decode`: `missing flag -jobs` for a flag, and for the operands field
+`missing files`, with the field's name, when no operand is given. So
+`files: Array[string] @Flag.Args` takes at least one file, and
+`files: Array[string] = [] @Flag.Args` any number.
+
+`defaults`, when given, is a value of `T` that stands in for every field's default: a field the
+command line does not give keeps the value it has in `defaults`, and no field is required. That is
+the layering of a config file, or of the environment, under the command line:
 
 ```ant
-let out = try cli.parse()                 // an Err ends the script with its message and status 1
-if out is Flags.Help {
-  print(out.text)
-  return
+type Server = {
+  host: string = "localhost" @Flag{ help: "listen on `host`" },
+  port: uint16 = 8080 @Flag{ alias: "p", help: "listen on `port`" },
+  verbose: bool = false @Flag{ alias: "v", help: "log every request" },
 }
-for path in out.get(files) { ... }        // out is a Flags.Values from here
+
+let file = try Json.decode(try File.read("server.json"), type(Server), rejectUnknown: true)
+let opts = Flag.parseOrExit(type(Server), defaults: file)
 ```
 
-`Flags.Values` has no discriminator, so a `Flags.Outcome` is narrowed by testing the other member,
-as a `Mutex | null` is (`ant-lang.md` section 4, Unions).
+The usage text then shows the values from `defaults`, so `-h` tells the user what the file set.
 
-`get` panics when the key belongs to another parser, which is the one misuse the types allow. Keys
-and values are not shared between parses: each call returns fresh values, and a `repeated` or
-`arguments` array is the caller's to change.
+## Parsing
 
-## Command-line rules
+`parse` prints nothing, exits nowhere, and reads no process state but its default argument. It
+returns `Ok` of a `T`, `Ok` of `Flag.Help{}` when the arguments asked for help, or `Err` on input
+`T` rejects. Values are read left to right and parsing stops at the first `Err`; a failed parse
+gives no partial record. Each call builds a new record.
 
-Go's `flag.FlagSet.Parse`, with two additions, aliases and positional declarations:
+`parseOrExit` is Go's `ExitOnError` with one stream changed: on `Flag.Help` it prints the usage text
+to standard output and exits 0, where Go writes it to standard error, because help that was asked
+for is the program's output and `tool -h | less` should page it. On `Err` it prints the message and
+the usage text to standard error and exits 2; otherwise it returns the record. It calls `Os.exit`,
+which skips deferred blocks, so a script that must clean up calls `parse` and decides:
 
-- An argument that starts with `-` or `--` and has a name after it is a flag; `-jobs`, `--jobs`, and
-  with `alias: "j"`, `-j` and `--j`, are one flag. Three dashes, or a dash and then `=`, is `Err`
-  `bad flag syntax: ---jobs`. There are no clusters: `-fv` is the flag named `fv`.
+```ant
+let out = try Flag.parse(type(Options))     // an Err ends the script with its message and status 1
+if out is Flag.Help {
+  print(Flag.usage(type(Options)))
+  return
+}
+for path in out.files { ... }               // out is an Options from here
+```
+
+A test parses a literal array and compares records:
+`Flag.parse(type(Options), ["-w", "10", "a.png"])` is `Ok` of
+`Options{ width: 10, files: ["a.png"] }`.
+
+### Command-line rules
+
+Go's `flag.FlagSet.Parse`, with aliases and the operands field added:
+
+- An argument that starts with `-` or `--` and has a name after it is a flag; `-width`, `--width`,
+  and with `alias: "w"`, `-w` and `--w`, are one flag. Three dashes, or a dash and then `=`, is
+  `Err` `bad flag syntax: ---width`. There are no clusters: `-fv` is the flag named `fv`.
 - `-name=value` gives the text after the first `=`, and `-name=` gives `""`. A flag that is not a
-  `flag` takes the next argument when it has no `=`, whatever that argument is, so `-o -x` gives
-  `-x` and `-o --help` gives `--help`. With no next argument it is `Err`
-  `flag needs an argument: -o`.
-- A `flag` is `true` as `-name` and takes a value only after `=`, read by `Flags.bool`: `1`, `t`,
-  `T`, `TRUE`, `true`, `True`, `0`, `f`, `F`, `FALSE`, `false`, `False`. Any other value is `Err`
+  `bool` takes the next argument when it has no `=`, whatever that argument is, so `-o -x` gives
+  `-x`. With no next argument it is `Err` `flag needs an argument: -o`.
+- A `bool` flag is `true` as `-name` and takes a value only after `=`: `1`, `t`, `T`, `TRUE`,
+  `true`, `True`, `0`, `f`, `F`, `FALSE`, `false`, `False`. Any other value is `Err`
   `invalid boolean value "x" for -force: parse error`. So `-force file` is the switch and then an
-  operand.
-- A scalar flag given twice keeps the last value; both are converted.
-- A converter's `Err` becomes `invalid value "x" for flag -jobs: ` and its message.
+  operand, and `-force=false` turns off a switch that defaults to `true`.
+- A flag that is not an `Array` given twice keeps the last value; both are read.
 - An unknown name is `Err` `flag provided but not defined: -widht`.
 - Parsing stops at the first argument that is not a flag, at `-` alone, or after `--`, which is
   dropped. That argument and every one after it are operands, as in Go, so `tool a.png -force` has
-  two operands. The operands fill the positional declarations in order: each `argument` takes one,
-  converted, and `arguments` takes the rest. Too few is `Err` `missing argument file`; more than the
-  declarations take is `Err` `unexpected argument "x"`; a converter's `Err` is
-  `invalid value "x" for argument file: ` and its message.
-- `-h`, `--h`, `-help` and `--help`, when no flag of the parser has that name or alias, end parsing
-  with `Flags.Help`. The flags before it have been converted by then, so `-jobs x -h` is the `Err`
-  of `x`, and nothing after it is read: no later flag, and no count of operands. A flag's value is
-  not a request for help, and neither is an operand: in `-o -h`, `-h` is the value of `o`, and in
-  `tool a.png -h` it is the second operand.
+  two operands. They go to the operands field, each read as its element type with the message
+  `invalid value "x" for argument files: parse error`; with no such field, the first is `Err`
+  `unexpected argument "x"`.
+- `-h`, `--h`, `-help` and `--help`, when no flag has that name or alias, end parsing with
+  `Flag.Help`. The flags before it have been read by then, so `-jobs x -h` is the `Err` of `x`, and
+  nothing after it is read and no required field is checked. A flag's value is not a request for
+  help, and neither is an operand: in `-o -h`, `-h` is the value of `o`, and in `tool a.png -h` it
+  is the second operand.
+- After the arguments, each required field the command line did not give is `Err`, the first in
+  declaration order reported.
 
 The messages are Go's where Go has one, and all are lower case without closing punctuation
-(`ant-lang.md` section 8, Wrapping errors). A message names a flag as Go does, by the name the user
-wrote, alias or not, after one dash however many were written: `--widht=10` is reported as `-widht`.
+(`ant-lang.md` section 8, Wrapping errors). A message names a flag as the user wrote it, alias or
+not, after one dash however many were written: `--widht=10` is reported as `-widht`; a missing flag
+is named by its name.
 
-Beside the two additions, three things differ from Go: `parseOrExit` writes help that was asked for
-to standard output (above), the usage text opens with a usage line and keeps declaration order
-(below), and `Flags.int` reads decimal digits only (Declarations).
+Beside the additions, three things differ from Go: `parseOrExit` writes help that was asked for to
+standard output, the usage text keeps declaration order, and an integer is read in decimal only
+(Open questions).
 
 ## Usage text
 
-`Flags.usage(f)` and `Flags.Help.text` are the same string:
+`Flag.usage(t, defaults, header)` is what `parseOrExit` prints:
 
-1. `usage: `, the parser's name, ` [flags]` when it declares any, and each positional name in order:
-   `file`, `[file]` for one that may be absent, `file...` for `arguments` with `min: 1` or more,
-   `[file...]` for `min: 0`.
-2. The description, when there is one.
-3. An empty line, and then each flag in declaration order, in Go's `PrintDefaults` form: two spaces,
-   the alias and the name each with one dash and joined by `, `, a space and the value's name, then
-   the help on the next line after four spaces and a tab. The value's name is the word in
-   backquotes, with the backquotes removed from the help; or `int`, `float` or `string` when the
-   converter is `Flags.int`, `Flags.float` or `Flags.string` itself; or `value`. A `flag` has none.
-   For a `flag` with a one-letter name and no alias, the help follows on the same line after a tab,
-   as Go prints `-v`.
-4. `(default …)` after the help, when the default is a number, a string or a `bool` and is not zero,
-   `""` or `false`: the value as `String.from` writes it, a string in quotes. A default of another
-   type is not shown, because `String.from` writes it as Ant does and not as the command line takes
-   it: a `Time.Duration` of `30s` would read `PT30S`. The help says such a default in words.
+1. `header`, or when it is `""`, Go's `Usage of resize.ant:` with `Path.base(Os.program())`. A
+   newline follows. The header is the script's to write, since only the script knows what its
+   operands are and what it does.
+2. Each flag in declaration order, in Go's `PrintDefaults` form: two spaces, the alias and the name
+   each with one dash and joined by `, `, a space and the value's name, then the help on the next
+   line after four spaces and a tab. The value's name is the word in backquotes, with the backquotes
+   removed from the help, or the name from the table of value types. A `bool` has none. A flag with
+   a one-letter name, no alias, and no value name has its help on the same line after a tab, as Go
+   prints `-v`.
+3. `(default …)` after the help, when the default is a number, a string, a `bool` or a
+   `Time.Duration` and is not zero, `""`, `false` or a zero duration: a number as `String.from`
+   writes it, a string in quotes, and a duration as its literal, `30s` or `1h30m`, when it has only
+   hours and smaller fields and is not negative, else as `String.from` writes it. A default of
+   another type, `null` among them, is not shown; the help says such a default in words.
 
-Every line ends in `\n`. The help flag itself is not listed, as Go does not list it.
+Every line ends in `\n`. The help flag itself and the operands field are not listed, as Go lists
+neither.
 
 ## Subcommands
 
-Since parsing stops at the first operand, a subcommand is an `argument` and an `arguments` that keep
-the rest as text, and a second parser:
+Parsing stops at the first operand, so a subcommand is the first operand, and the rest is parsed
+again into the subcommand's own type:
 
 ```ant
-let cli = Flags.new()
-let verbose = cli.flag("verbose", alias: "v", help: "say more")
-let command = cli.argument("command", Flags.string)
-let rest = cli.arguments("arg", Flags.string)
-var top = cli.parseOrExit()
+type Tool = {
+  verbose: bool = false @Flag{ alias: "v", help: "say more" },
+  command: Array[string] @Flag.Args,
+}
 
-if top.get(command) == "build" {
-  let build = Flags.new(name: "tool build")
-  let out = build.option("out", Flags.string, "a.out", alias: "o", help: "write to `file`")
-  let files = build.arguments("file", Flags.string, min: 1)
-  var args = build.parseOrExit(top.get(rest))
-  for file in args.get(files) { compile(file, args.get(out), verbose: top.get(verbose)) }
+type Build = {
+  out: string = "a.out" @Flag{ alias: "o", help: "write to `file`" },
+  files: Array[string] @Flag.Args,
+}
+
+let tool = Flag.parseOrExit(type(Tool), header: "usage: tool [flags] command [args]")
+let rest = tool.command.slice(1, tool.command.length())
+
+if tool.command[0] == "build" {
+  let build = Flag.parseOrExit(type(Build), args: rest, header: "usage: tool build [flags] file...")
+  for file in build.files { compile(file, build.out, verbose: tool.verbose) }
 }
 ```
 
-`tool -v build -o x a.ant` gives `-v` to the first parser and `-o x a.ant` to the second, and
-`tool build -h` prints the second parser's help. Nothing is added for this: no tree of commands, and
-no mode that passes unknown flags through.
+`tool -v build -o x a.ant` gives `-v` to `Tool` and `-o x a.ant` to `Build`, and `tool build -h`
+prints the help of `Build`. Nothing is added for this: no tree of commands, and no mode that passes
+unknown flags through.
 
-## Custom values
+## Checks across flags and custom values
 
-A converter is any function from the text to a `Result`, so validation lives in it:
+A field annotation is a constant, so it cannot name a function, and a flag's value type is one of
+the table. A value of another type, or a check that ties two flags together, is ordinary code after
+the parse:
 
 ```ant
-func percent(s: string): Result[int, Error] {
-  var n = try Flags.int(s)
-  if n < 1 || n > 100 { return Result.fail("must be 1 to 100") }
-  Result.ok(n)
+type Options = {
+  quality: int = 85 @Flag{ help: "JPEG `quality`, 1 to 100" },
 }
 
-let quality = cli.option("quality", percent, 85, help: "JPEG `quality`")
+let opts = Flag.parseOrExit(type(Options))
+if opts.quality < 1 || opts.quality > 100 {
+  eprintln("-quality: must be 1 to 100")
+  Os.exit(2)
+}
 ```
 
-`-quality 0` then reports `invalid value "0" for flag -quality: must be 1 to 100`. A check that ties
-two flags together is ordinary code after the parse.
-
-A library function of that type is a converter as it is. `Time.parseDuration` reads `1h30m` as Go's
-`flag.Duration` does, and `Time.parsePlainDate`, `Url.parse` and `Path.abs` fit the same way:
-
-```ant
-let timeout = cli.option("timeout", Time.parseDuration, 30s,
-  help: "give up after `duration` (default 30s)")
-let since = cli.optional("since", Time.parsePlainDate, help: "skip entries before `date`")
-```
-
-An environment fallback is a default computed before declaring, so the precedence of command line,
-then environment, then a fixed value falls out of evaluation order:
-
-```ant
-let jobs = cli.option("jobs", Flags.int, String.toInt(Os.env("JOBS") ?? "") ?? 4, alias: "j")
-```
+A validation library over field annotations (`annotations.md`) reads the same type, so the check can
+sit on the field beside the flag's own annotation:
+`quality: int = 85 @Flag{ … } @V.Check{ min: 1, max: 100 }`, then
+`try V.check(type(Options), opts)`.
 
 ## Spec changes
 
-- `stdlib.md`: a `Flags` section after `Os`, with the declarations, functions, rules and usage
-  format above. The intro's list of namespaces gains `Flags`.
-- `ant-lang.md` section 4: Kinds gains a row for `Flags`, `Flags.Key[T]` and `Flags.Values`, like
-  `Random`'s: `is` accepts none of them, `==` compares identity, `String.from` gives the type's
-  name, and a union holds at most one type of these rows. Unions names the three among the types
-  with no discriminator. Section 11 lists `Flags` among the prelude names that are types with
-  functions declared on them, and among the namespaces in `stdlib.md`.
+- `stdlib.md`: a `Flag` section after `Os`, with the types, functions, value types, rules and usage
+  format above. The intro's list of names gains `Flag`.
+- `ant-lang.md` section 11: `Flag` among the prelude names that are types with functions and types
+  declared on them.
+- `annotations.md`, Fit with JSON: "the prelude declares no annotation types" gains the exception.
 - `prelude.d.ant`: the types and functions with doc comments.
-- `ant/docs`: `lib/Flags` pages whose examples run under `ant test`. The pages that pick options out
-  of `Os.args()` by hand, `lib/Os/args` among them, declare them instead.
+- `ant/docs`: `lib/Flag` pages whose examples run under `ant test`. The pages that pick options out
+  of `Os.args()` by hand, `lib/Os/args` among them, use `Flag` instead.
+
+## Costs
+
+- Three record types and three functions in the prelude; no new kind of value, no checker rule.
+- An implementation in the library beside `Json.decode`, sharing its analysis of a record type, its
+  reading of named primitives and time types, and its per-run cache.
+- It cannot land before field annotations. Without `help`, the usage text is a list of names.
 
 ## Non-goals
 
-- **Shell completion.** Declarations are calls with literal names, so a tool can read them from the
-  script's syntax tree without running it. That touches the `ant` command and the shells, not the
-  library, so it is a proposal of its own.
-- **`env:` on a flag, and `source(key)`.** A default expression covers the common fallback (above).
-  Telling the user which variable a value came from is help text the script can write.
+- **Shell completion.** The flags are a type declaration with literal names, so a tool can read them
+  from the syntax tree without running the script. That touches the `ant` command and the shells, so
+  it is a proposal of its own.
+- **`env:` on a flag.** `defaults` layers the environment under the command line with code the
+  script writes, which can also say which variable it read.
 - **GNU syntax.** No clusters, no `--no-x` negation, no options after operands, no `-vvv` counter;
-  verbosity levels are an `option("v", Flags.int, 0)` given as `-v=2`.
-- **`required`.** `optional` and a check in the script, which can say what the flag is for.
-- **`isSet`.** Whether the command line gave a flag. An `optional` already tells absent from given,
-  as in `args.get(jobs) ?? config.jobs`, so it would serve only a `flag`, or an `option` whose
-  default must lose to a config file. It can be added without changing what is here.
-- **`--version`.** A `flag` named `version` and two lines of code.
-- **A record of flags.** A library over `Reflect` can fill a record type from the command line
-  later, on top of these functions (Alternatives).
+  verbosity levels are `v: int = 0` given as `-v=2`.
+- **`isSet`.** A `V | null` field tells absent from given, and `defaults` covers the config file.
+- **Positional fields.** One operand per named field, `@Flag.Arg`, is more rules for what an index
+  into the operands array already does.
+- **`--version`.** A `bool` field named `version` and two lines of code.
 
 ## Alternatives considered
 
-- **Getters by name.** `args.int("port")` on the result, as `argparse`'s namespace is read. There is
-  no `Key` type, but a misspelled name or the wrong getter is a run-time panic, on the path that
-  reads it.
-- **Values held by the key.** Go's `flag.Int` returns a `*int` that `Parse` fills; here that is
-  `width.get()` after the parse, with no `Flags.Values`. It is one type fewer and a shorter read.
-  But a parse would then write into the parser: a read before the parse is a misuse the types allow,
-  a second parse overwrites the first, and a test cannot hold two results side by side. With
-  `Flags.Values`, `parse` is a function of its arguments.
-- **A record of flags, filled through `Reflect`.** `type Options = { width: int = 800, ... }` and
-  one call that returns an `Options`, as `clap` and `ArgumentParser` do: a read is `options.width`,
-  with no keys and no `get`. A field has a name, a type and a default, but no place for an alias, a
-  help line or a converter. Field annotations would give it one, and they are not in the language.
-  It can be built over the functions here once they are, as a second way to declare flags, which is
-  the cost of not waiting for them.
-- **GNU syntax.** Clusters, `--no-x`, options after operands, abbreviations and counters are about
-  twenty cases that the spec would state one by one, where Go's rules are stated by reference.
-- **A record per flag, in one array.** `Flags.new([...])` reads as data, but `Flags.Key[T]` needs
-  `T` solved from something, and an array of records of different `T` has one element type. One call
-  per declaration is what gives each key its own `T`.
+- **Typed keys,** `cli.option("width", Flags.int, 800)` returning a `Flags.Key[int]`, read with
+  `values.get(width)` (the previous draft, proposals 9bc6e3a). It needs no annotations and takes a
+  converter function per flag. But it adds three opaque kinds of value, about fifteen functions, and
+  a second way to describe outside data beside `Json.decode`, and the record of flags would still
+  come later as a third. It is the fallback if field annotations are declined.
+- **Doc comments as help.** `// target width` above the field reads better than `help:`. But doc
+  comments mean nothing to `ant run` (`ant-lang.md` section 2), and giving them a run-time meaning
+  for one library is a larger change than an annotation.
+- **A result beside the record,** `{ flags: T, args: Array[string] }`, as Go's `Args()`. No second
+  annotation type, but every read is `cli.flags.width`, and the count of operands is checked by
+  hand.
+- **Help as an error kind,** Go's `ErrHelp` as `Error.Help`. One type fewer, but `try Flag.parse(…)`
+  would end the script on `-h` with status 1, and nothing makes the caller test for it.
+- **Kebab-case names,** `dryRun` as `-dry-run`. Common in tools, but a rule of its own where
+  `Json.decode` matches names exactly; `name: "dry-run"` says it on the one field.
+- **A converter in the annotation,** `@Flag{ parse: percent }`. An annotation is a constant and
+  names no function. A named primitive with a parse hook would need a language rule; a `string`
+  field and code after the parse does the same.
 
 ## Open questions
 
-1. **Help for an absent declaration.** Should `-h` be answered even when a parser declares a flag
-   named `h`? Go says no; this follows Go.
-2. **Freezing.** A declaration after a parse panics here. The other choice lets a later declaration
-   affect later parses, with `get` panicking on values older than its key; no use for that is known.
-3. **Integers.** Go's `flag.Int` parses with base 0, so it reads `0x10`, `0b101`, `0o17` and
-   `1_000`. Follow it in `Flags.int`, or keep the one integer syntax `String.toInt` has for text?
+1. **Help for a declared `h`.** Should `-h` be answered even when a field is named `h`? Go says no;
+   this follows Go.
+2. **Integers.** Go's `flag.Int` parses with base 0, so it reads `0x10`, `0b101`, `0o17` and
+   `1_000`. Follow it, or keep the one syntax `String.toInt` has for text? Leaning: decimal, as
+   `Json.decode` reads only decimal.
+3. **Time types but `Duration`.** `-since 2026-01-01` into a `Time.PlainDate` comes free with
+   `Json.decode`'s readers. Keep them, or only `Duration`, as Go has? Leaning: keep.
+4. **A required `bool`.** `force: bool` with no default must be given as `-force` or `-force=false`,
+   which is almost always a forgotten `= false`. Keep the one rule, or panic on it as a bug?
+   Leaning: keep the rule.
