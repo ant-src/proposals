@@ -571,6 +571,7 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
   without its name. And it stays a signal for review, not a sandbox: a package that names `File` for
   a good reason can misuse it, as two npm attacks of 2024 and 2025 did with no new capability. The
   format number of the lock lets the column come later.
+- **`ant install`.** A launcher on the `PATH` that calls `ant run path@version` for a `bin` entry.
 - **Removing unused packages from the store,** raising the pins of a script, and JSON output for the
   four commands.
 
@@ -627,30 +628,28 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 
 ## Open questions
 
-1. **`bin` or `cmd/`, and `ant install`.** Leaning: `bin`, and `ant install` later as a launcher on
-   the `PATH` that calls `ant run path@version`.
-2. **Google's proxy as the default.** It works and nothing forbids it, but nothing allows it either,
+1. **Google's proxy as the default.** It works and nothing forbids it, but nothing allows it either,
    and the records are permanent. Leaning: use it, keep `ANT_PROXY`, and add direct fetching in
    phase 2 so that Ant never depends on it alone.
-3. **Paths that differ only in case.** `github.com/Ant-Src/yaml` and `github.com/ant-src/yaml` are
+2. **Paths that differ only in case.** `github.com/Ant-Src/yaml` and `github.com/ant-src/yaml` are
    one repository on GitHub and two packages here. Requiring lower case would settle it if every
    forge matches paths without regard to case, which is not verified for GitLab and Codeberg.
-4. **A repository that also has a `go.mod`.** Go's rules then apply to it on the proxy, and from
+3. **A repository that also has a `go.mod`.** Go's rules then apply to it on the proxy, and from
    major version 2 they want `/v2` in the module path. Not measured.
-5. **A package written for a host.** Its source names what a host's declaration file declares. Where
+4. **A package written for a host.** Its source names what a host's declaration file declares. Where
    does that file live in a package? The same question holds for a host's own built-in packages: the
    `ant` command has no declarations to check their callers with.
-6. **The REPL.** Does it read names through the project file of the current directory?
-7. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to 8.7
+5. **The REPL.** Does it read names through the project file of the current directory?
+6. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to 8.7
    MiB to a binary of 11.5. Leaning: each package's proposal states its size and its Go library, and
    this proposal sets no limit.
-8. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
+7. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
    `import "sqlite"` and take what the binary has, since nothing is fetched? Leaning: pin. One rule
    for every package, and the version says which API the script was written for.
-9. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
+8. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
    programs on it. Leaning: a version from 1 on leaves only with a major release of Ant.
-10. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant
-    over a few Go functions. Leaning: not now; declarations and Go only, as the prelude.
+9. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant over
+   a few Go functions. Leaning: not now; declarations and Go only, as the prelude.
 
 ## Sources
 
