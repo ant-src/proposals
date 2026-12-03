@@ -41,6 +41,9 @@ import "./config.ant" { Config }  // a file of the project, as today
   `import "github.com/ant-src/yaml@1.2.0" Yaml`, and may have a lock of its own beside it.
 - Packages are fetched with Go's module proxy protocol, from Google's public proxy for now, and kept
   once per machine in a store that the loader reads in place.
+- A package written in Go, such as `sqlite`, is built into the `ant` command and is imported under a
+  name like any other, at a major version: `sqlite@1`. No native code is fetched, and from 1 on a
+  version never breaks.
 
 ## Motivation
 
@@ -106,6 +109,18 @@ Four facts about Ant decide the shape:
   files and network. A study of 604,000 npm packages (Ferreira et al., 2021) found that 27 of 5,042
   updates gained a permission, and that a coarse permission set contained the three real attacks it
   replayed.
+- **Bun and Node.** Both carry database clients in the binary: Bun has `bun:sqlite` and `Bun.sql`
+  (Postgres since 1.2, MySQL since 1.2.21), and Node compiles SQLite in for `node:sqlite`. They are
+  versioned by the runtime alone, and Bun 1.3 changed two behaviors of its SQL client in place.
+  Taken: the client in the binary. Left: having no version of its own.
+- **Go's `/v2` packages.** `math/rand/v2` (Go 1.22) and `encoding/json/v2` (Go 1.27) stand beside
+  the first versions. A program may import either or both, the first stays supported, and where it
+  can it becomes a thin layer over the second. Taken, as the rule for a package written in Go.
+- **k6, Caddy, Terraform, Nushell.** Four ways to add native code to a tool that is already
+  installed. xk6 and xcaddy build a new binary and need Go. Since 1.2 k6 fetches one from a build
+  service, for listed extensions only. Terraform fetches a provider binary per platform, and its
+  lock needs hashes for every platform a team uses. A Nushell plugin is a process of its own, and
+  before Nushell 1.0 it has to be built for the same minor version. None is taken.
 
 ## Decisions
 
@@ -123,6 +138,8 @@ Four facts about Ant decide the shape:
 | A column of effectful namespaces in the lock                       | The list of names is exact in Ant and cheap; a parser that starts to name `Cmd` shows in review    |
 | No `name`, `version` or language version in `ant.json`             | The path is the name and the tag is the version                                                    |
 | `main` and `bin` are fields, not conventions                       | Ant names files; a tool reads one small file to know what a package offers                         |
+| Go code comes only inside the binary, as a built-in package        | Nothing native is fetched or built; it is how a host already adds a namespace                      |
+| A built-in package has a major version only, and it never breaks   | A binary holds one copy, so a finer number could select nothing; a redesign is a second version    |
 
 ## Packages and `ant.json`
 
@@ -145,6 +162,8 @@ without an `ant.json` is not a package: `ant add` refuses it. `{}` is a complete
   dependency's, so a later field such as `scripts` does not break an older `ant`.
 - The package's own version is not in the file. A tag says it, and a file that also said it could
   disagree.
+- A package written in Go is the exception to all of this: it is part of the `ant` command, with no
+  repository to fetch and no `ant.json` (Built-in packages, below).
 
 **Dev dependencies.** A name in `devDependencies` may be imported only from a test file
 (`ant-lang.md` section 10, Tests). Only a test file may import a test file, so nothing a consumer
@@ -355,6 +374,8 @@ next version names `Cmd` is seen in the diff of the lock.
   a record literal. A type is enough to make a value by reflection.
 - **Namespace level.** Not functions, not read against write. The message of `ant add` and
   `ant update` names the function and the place; the lock stays one word per namespace.
+- **Built-in packages.** The column also holds the path of each built-in package the source imports,
+  `sqlite` or `postgres` (Built-in packages, below).
 - **On a gain.** When a package that is already in the lock names a namespace it did not, the
   command prints the place and asks. With standard input not a terminal it fails, and `-y` answers
   yes.
@@ -411,6 +432,93 @@ ant run github.com/ant-src/serve@1.2.0/cli.ant        # any script of it, by pat
   inside the package, so the package's hash covers it, and one hash pins the command and everything
   under it.
 
+## Built-in packages
+
+Some packages are not written in Ant: an SQLite engine, a Postgres client, a MySQL client. They
+exist in Go. A **built-in package** is a package written in Go and compiled into the `ant` command,
+as the standard library is. Unlike the standard library it is not in the prelude: a program imports
+it, under a name, at a major version.
+
+```sh
+ant add sqlite
+```
+
+```json
+{ "dependencies": { "sqlite": "sqlite@1" } }
+```
+
+```ant
+import "sqlite" Sqlite
+```
+
+- **Path.** One word: `sqlite`, `postgres`, `mysql`. A path whose first segment has no dot is
+  reserved for built-in packages, as Go reserves such paths for its standard library, so it is never
+  a repository.
+- **One module.** The package is a declaration file (`ant-lang.md` section 10) and a Go function for
+  each `func` in it. The file's unqualified names are the module's exports. `ant check` and the
+  editors read it from the binary, as they read `prelude.d.ant`. There is no other file to import,
+  and a member cannot be assigned.
+- **Not fetched.** It is not in the store and has no hash. A program whose packages are all built in
+  needs no network, also on its first run.
+- **A script** pins it as any package: `import "sqlite@1" Sqlite`.
+- **Scope.** This proposal says how such a package is named, versioned and locked. Which packages
+  are built in, and the API of each, are proposals of their own.
+
+**Versions.** The version of a built-in package is one number, `sqlite@1`. It is the package's own,
+apart from the version of `ant`, and it changes only when the API changes in a way that breaks a
+program. There is no minor or patch number: a binary holds one copy of each version, so a finer
+number could select nothing.
+
+- What a version holds grows with releases of Ant, as the prelude does. A function added to
+  `sqlite@1` changes no number.
+- `ant add sqlite` writes the highest version the binary has. `ant update` has nothing to do for a
+  built-in package, and its lock line changes only when a project moves to another version.
+- A binary that lacks the version is a load error with status 2: `this ant has no sqlite@2`.
+- Nothing records which release of Ant a program needs, for a built-in package as for the prelude. A
+  program that uses a function added later fails on an older `ant` as any use of an unknown member
+  does: in `ant check`, at load for `Sqlite.backup(db)` (Namespaces in the lock, item 4), and when
+  the line runs for `db.backup()`. The message names the version of `ant`.
+
+**Compatibility.** From `sqlite@1` on, a version never breaks: a release of Ant only adds to it. A
+changed API is the next version, `sqlite@2`, and the binary carries both, as Go carries `math/rand`
+beside `math/rand/v2` and `encoding/json` beside `encoding/json/v2`. A project moves when it
+chooses, and until then can hold both, each under its own name:
+
+```json
+{ "dependencies": { "sqlite": "sqlite@2", "sqlite1": "sqlite@1" } }
+```
+
+- Two versions need not be two implementations. In Go 1.27 `encoding/json` is built on
+  `encoding/json/v2`. Here an old version can be a layer over the new one, with one engine in the
+  binary.
+- `sqlite@0` makes no promise. A package may start there, and its API may then change with any
+  release of Ant. It is one version, where another package has a line for each minor version below
+  1.0.
+
+**In the lock.**
+
+```
+github.com/someone/orm 0.2.0 h1:Zk3qM…= sqlite
+sqlite 1 builtin
+```
+
+- The line of a built-in package has the word `builtin` in place of the hash.
+- A built-in package counts as an effectful namespace. A package whose own source imports one has
+  that path in its namespaces column, and gaining one is asked about as gaining `File` is. `sqlite`
+  opens files and `postgres` opens connections, and the package that calls them names neither `File`
+  nor `Net`.
+
+**Other hosts.** The mechanism is the one a host uses today to add a namespace to the prelude
+(`ant.WithNamespace`: signatures and a map of Go functions), bound by an import and not in every
+module.
+
+- A Go program that embeds Ant has no built-in package until it adds one, with
+  `ant.WithPackage(sqlite.Package)`. Embedding Ant does not link a database engine.
+- A host can build in packages of its own in the same way, under a path with a dot that it owns.
+- The wasm build has none. A browser gives no sockets and no files, and size counts most there.
+- A program that requires a built-in package its host does not have fails to load, with
+  `missing-module` and a message that names the host and not a missing file.
+
 ## Phases
 
 1. **Core.** The import forms, `ant.json`, selection, `ant.lock`, the four commands, fetching from a
@@ -428,6 +536,9 @@ login. Those archives send no cross-origin headers, so a browser needs a proxy e
 Until `ant vendor`, a program with dependencies cannot be loaded through an `fs.FS`, so the
 playground and the online editor run without packages.
 
+Built-in packages need nothing that fetches: only the import by name, `ant.json`, selection and the
+lock. The mechanism is part of phase 1, and each package comes when its own proposal is accepted.
+
 ## Spec changes
 
 - `ant-lang.md` section 10: the four forms of an import path in place of "a file path relative to
@@ -436,7 +547,10 @@ playground and the online editor run without packages.
   missing or out of date. Section 4, Checking and running: the three rules that become load errors.
   Section 8: the path of a frame in a package.
 - `packages.md`, new: `ant.json`, lines and selection, `ant.lock`, the commands, fetching, the
-  store, integrity, the namespaces column.
+  store, integrity, the namespaces column, built-in packages.
+- `ant-lang.md` section 10, Declaration files: a declaration file as the source of a built-in
+  package, whose unqualified names are the module's exports and not names of the prelude.
+- The Go API: `ant.Package` and `ant.WithPackage`, beside `ant.Namespace` and `ant.WithNamespace`.
 - `check.md`: the new cases of `missing-module` and `import`; no warnings for a package in the
   store.
 - `test.md`: a test file imports dev dependencies; the lock is read before any test runs.
@@ -463,11 +577,40 @@ Sizes are estimates, except where a prototype is named.
 - The wasm build gains the import forms and nothing that fetches.
 - Three checker rules are enforced a second time, at load.
 
+**Built-in packages.** The mechanism is small: a host namespace that is bound by an import. The
+packages are not. Measured on 2026-12-03 with ant master `ec9547ab` and Go 1.27.1, built as a
+release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver registered in
+`database/sql` and called through it:
+
+| Linked into `ant`                              | Size     | Added    |
+| ---------------------------------------------- | -------- | -------- |
+| Nothing more, as today                         | 11.5 MiB |          |
+| `database/sql` alone                           | 11.7 MiB | +0.2 MiB |
+| SQLite, `modernc.org/sqlite` 1.64.0            | 15.2 MiB | +3.7 MiB |
+| SQLite, `github.com/ncruces/go-sqlite3` 0.38.2 | 16.3 MiB | +4.8 MiB |
+| Postgres, `github.com/jackc/pgx/v5` 5.13.0     | 15.2 MiB | +3.7 MiB |
+| Postgres, `github.com/lib/pq` 1.12.3           | 12.3 MiB | +0.8 MiB |
+| MySQL, `github.com/go-sql-driver/mysql` 1.11.0 | 12.1 MiB | +0.6 MiB |
+| All three, the smaller library of each         | 16.3 MiB | +4.8 MiB |
+| All three, the larger library of each          | 20.3 MiB | +8.7 MiB |
+
+- The libraries are candidates that size the decision, not choices. All are pure Go, and both sets
+  build for the six targets of a release.
+- `ant version` starts in 4.2 ms today and in 4.7 ms with three drivers linked.
+- `ant` links one module outside Go's standard library today, `golang.org/x/text`. With three
+  drivers it links 12 to 18. Each is code in every user's `ant`, to be watched for vulnerabilities
+  and updated by an Ant release.
+- A version that is superseded stays in the binary. When it is a layer over the new one, it costs
+  its layer.
+
 ## Non-goals
 
 - **A registry.** No accounts, no upload, no names to squat or moderate. Publishing is a tag.
 - **Version ranges.** A requirement is a minimum in a line.
-- **Code at fetch time.** No install scripts, no build step, no native code.
+- **Code at fetch time.** No install scripts, no build step, no native code. Go code comes inside
+  the binary or not at all (Built-in packages).
+- **Go packages published by anyone,** for the `ant` command to load. A Go program that embeds Ant
+  builds in what it wants.
 - **Several packages in one repository,** and workspaces.
 - **An untagged commit as a version.**
 - **Signatures and provenance.** Provenance says which workflow built a release, not that its source
@@ -521,6 +664,32 @@ Sizes are estimates, except where a prototype is named.
   saturates, and where tools split read from write the measured difference is small.
 - **`cmd/` as the place for commands,** as Go. It needs no field, but telling a script from a
   library means parsing each file, and a command's name would be its file's.
+- **Go packages as namespaces of the prelude,** `Sqlite` beside `Http`. No import, no `ant.json`, no
+  version. But a prelude name is in every module, every host and the wasm build, and it is
+  permanent: a redesign would have nowhere to go but a second name.
+- **A built-in package with no version,** a plain `import "sqlite"`, as `node:sqlite` and
+  `bun:sqlite` are. Simplest. But a project could not say which API it was written for, and a
+  changed API would change under every program at once, as Bun's SQL client did in 1.3.
+- **A full version for a built-in package,** `sqlite@1.2.0`, as a floor that the binary is checked
+  against (an earlier draft). An older `ant` would then refuse with a message that names the version
+  it lacks. But the number could never select, every release of Ant would have to raise it for each
+  added function, and `ant add` would write the newest, which refuses a teammate on an older `ant`
+  whose program uses nothing new. The prelude has the same exposure and is not pinned.
+- **Go code that is fetched.** It would make the lock exact and let anyone publish a Go package.
+  There are three ways, and none is taken now. Go's `plugin` loads only on Linux, FreeBSD and macOS,
+  needs cgo, which `ant` is built without, and its documentation asks for the same toolchain and the
+  same source of every shared dependency in the program and the plugin. A binary per platform that
+  runs as a process beside `ant`, as a Terraform provider does, needs a build and a release per
+  package and platform, a hash per platform in the lock, and a protocol between the two. A
+  WebAssembly module is one file for every platform, but needs an engine in every `ant`, and Go
+  compiled to WASI cannot open a connection, which two of the three clients must. In all three the
+  namespaces column has no Ant source to read.
+- **A build of `ant` per project,** with the Go packages the project names, as xcaddy builds Caddy
+  and xk6 builds k6. It needs a Go toolchain wherever `ant` is used, or a service that builds. A
+  program that embeds Ant is that build, for those who want one.
+- **The database clients in Ant,** over `Net.dial` and `Crypto`. No Go code and no size. But SQLite
+  is an engine and could not be one of them, `Net` has no TLS for the other two, and each protocol's
+  client would be written a second time.
 
 ## Open questions
 
@@ -545,13 +714,26 @@ Sizes are estimates, except where a prototype is named.
    major version 2 they want `/v2` in the module path. Not measured.
 8. **A package written for a host.** Its source names what a host's declaration file declares. Where
    does that file live in a package, and are a host's namespaces in the column? Leaning: by name,
-   since nothing is known about what they can do.
+   since nothing is known about what they can do. The same question holds for a host's own built-in
+   packages: the `ant` command has no declarations to check their callers with.
 9. **The REPL.** Does it read names through the project file of the current directory?
+10. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to
+    8.7 MiB to a binary of 11.5. Leaning: each package's proposal states its size and its Go
+    library, and this proposal sets no limit.
+11. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
+    `import "sqlite"` and take what the binary has, since nothing is fetched? Leaning: pin. One rule
+    for every package, and the version says which API the script was written for.
+12. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
+    programs on it. Leaning: a version from 1 on leaves only with a major release of Ant.
+13. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant
+    over a few Go functions. Leaning: not now; declarations and Go only, as the prelude.
 
 ## Sources
 
 Measured on 2026-12-02: the proxy, checksum log and forge requests in Fetching and Phases, and the
-three failures in Namespaces in the lock (items 1 to 3). Everything else is from the pages below.
+three failures in Namespaces in the lock (items 1 to 3). Measured on 2026-12-03: the sizes, start-up
+times and module counts of Costs, and that Go 1.27.1 builds `encoding/json` on `encoding/json/v2`.
+Everything else is from the pages below.
 
 - Go modules, the proxy protocol and the checksum database: <https://go.dev/ref/mod>
 - Google's proxy, what it keeps and logs: <https://proxy.golang.org/>
@@ -580,3 +762,13 @@ three failures in Namespaces in the lock (items 1 to 3). Everything else is from
 - Incidents and responses of 2026:
   <https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/>,
   <https://pnpm.io/blog/releases/11.0>, <https://socket.dev/blog/npm-12>
+- Go's `/v2` packages: <https://go.dev/blog/randv2>, <https://go.dev/doc/go1.27>
+- Database clients in Bun and Node: <https://bun.com/blog/bun-v1.2>,
+  <https://bun.com/blog/bun-v1.2.21>, <https://bun.com/blog/bun-v1.3>,
+  <https://nodejs.org/api/sqlite.html>
+- Go plugins and Go on WASI: <https://pkg.go.dev/plugin>, <https://go.dev/blog/wasi>
+- Terraform's lock and its platforms:
+  <https://developer.hashicorp.com/terraform/language/files/dependency-lock>
+- k6 and Caddy extensions: <https://grafana.com/docs/k6/latest/extensions/run/>,
+  <https://github.com/grafana/xk6>, <https://caddyserver.com/docs/build>
+- Nushell plugins: <https://www.nushell.sh/contributor-book/plugin_protocol_reference.html>
