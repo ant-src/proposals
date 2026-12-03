@@ -35,8 +35,7 @@ import "./config.ant" { Config }  // a file of the project, as today
 
 - The version in `ant.json` is a minimum. For each package the highest minimum anyone asks for is
   selected, never the newest release, so a lock that is deleted is written again the same.
-- `ant.lock` holds one line per package: its path, its version, a hash of its file tree, and the
-  built-in namespaces its source names among `Cmd`, `File`, `Http`, `Net` and `Os`.
+- `ant.lock` holds one line per package: its path, its version and a hash of its file tree.
 - A script with no `ant.json` writes the version in the import,
   `import "github.com/ant-src/yaml@1.2.0" Yaml`, and may have a lock of its own beside it.
 - Packages are fetched with Go's module proxy protocol, from Google's public proxy for now, and kept
@@ -67,7 +66,7 @@ Four facts about Ant decide the shape:
   does, a package has to be available as a plain tree of files.
 - Code from a package runs only when the program runs, and what it can do then is what the prelude
   lets it do. The incidents of 2025 and 2026 moved from install scripts to code that runs at import
-  as the scripts were switched off; that is the case Ant has to cover.
+  as the scripts were switched off. Showing what a package can reach is left for later (Later).
 
 ## Prior art
 
@@ -103,12 +102,6 @@ Four facts about Ant decide the shape:
   one crate coexist. Taken.
 - **Zig.** A dependency is known by the hash of its file tree, not by its URL. Its most cited gap is
   having no way to override a dependency.
-- **Capslock, capcheck, Cackle, LavaMoat.** Tools that list what each dependency can reach (files,
-  network, processes). capcheck commits the list and fails when it grows. None is part of a package
-  manager, and in Go the analysis over-approximates: capcheck's own sample configuration ignores
-  files and network. A study of 604,000 npm packages (Ferreira et al., 2021) found that 27 of 5,042
-  updates gained a permission, and that a coarse permission set contained the three real attacks it
-  replayed.
 - **Bun and Node.** Both carry database clients in the binary: Bun has `bun:sqlite` and `Bun.sql`
   (Postgres since 1.2, MySQL since 1.2.21), and Node compiles SQLite in for `node:sqlite`. They are
   versioned by the runtime alone, and Bun 1.3 changed two behaviors of its SQL client in place.
@@ -135,7 +128,6 @@ Four facts about Ant decide the shape:
 | A script pins in the import and may have a lock beside it          | The import already holds the string and binds the name; a script stays one file                    |
 | One read-only store per machine, read in place                     | The loader maps names to places, so nothing has to be laid out per project                         |
 | Go's proxy protocol, Google's proxy by default for now             | Static files, usable from a browser, nothing to host; another proxy is a setting                   |
-| A column of effectful namespaces in the lock                       | The list of names is exact in Ant and cheap; a parser that starts to name `Cmd` shows in review    |
 | No `name`, `version` or language version in `ant.json`             | The path is the name and the tag is the version                                                    |
 | `main` and `bin` are fields, not conventions                       | Ant names files; a tool reads one small file to know what a package offers                         |
 | Go code comes only inside the binary, as a built-in package        | Nothing native is fetched or built; it is how a host already adds a namespace                      |
@@ -233,14 +225,13 @@ selected   yaml 1.4.0, httpx 0.4.1
 # ant lock v1
 github.com/ant-src/yaml 1.2.0 h1:Xq3bK…=
 github.com/ant-src/yaml 2.0.1 h1:9fPzT…=
-github.com/someone/golden 0.3.0 h1:u1Yc0…= File
-github.com/someone/httpx 0.4.1 h1:Zk3qM…= Http Net
+github.com/someone/golden 0.3.0 h1:u1Yc0…=
+github.com/someone/httpx 0.4.1 h1:Zk3qM…=
 ```
 
 - The first line names the format. A command that reads a higher number stops.
-- Then one line per selected package: path, version, the hash of its file tree (Integrity, below),
-  and the effectful namespaces its source names (Namespaces in the lock, below), sorted. Fields are
-  separated by one space. Lines are sorted by path, then version.
+- Then one line per selected package: path, version, and the hash of its file tree (Integrity,
+  below). Fields are separated by one space. Lines are sorted by path, then version.
 - It holds no dependency edges, since each package's `ant.json` has them, and no dates, tool version
   or dev marker.
 - It lies beside the project file and is committed. The `ant.lock` of a dependency is not read.
@@ -288,8 +279,7 @@ import "github.com/ant-src/yaml@1.2.0/schema.ant" Schema
   when there is no release. The name is the last segment of the path; when that is taken or is not a
   name, the command asks for `name:`.
 - `ant update` never changes line. `ant add path@2.0.0` does.
-- Each prints the lines of the lock it added, removed or changed, and stops for an answer when a
-  package gains a namespace (below).
+- Each prints the lines of the lock it added, removed or changed.
 - Status is 0 on success, 1 when a package cannot be fetched or is refused, and 2 for wrong usage.
 
 ## Fetching
@@ -359,58 +349,6 @@ The log proves that everyone gets the same bytes, not that the bytes are good: a
 that reaches it stays there. Its client is subtle, and Go's had two security fixes in 2026, so Ant
 uses Go's library for it (`golang.org/x/mod/sumdb`, v0.40.0 or later).
 
-## Namespaces in the lock
-
-A lock line ends with the names of the **effectful namespaces** the package's source names: `Cmd`,
-`File`, `Http`, `Net` and `Os`. They are the ones that hand out authority: a process, a file, a
-connection, the environment. `ant add` and `ant update` show what changed, so a YAML parser whose
-next version names `Cmd` is seen in the diff of the lock.
-
-- **Own code.** The names in the package's own library and script files, test files left out. What
-  it reaches through its dependencies is on their lines. In a study of 5,400 Deno packages, 237
-  called the network themselves and about 2,700 reached it through others, so a column of reach
-  would say nearly the same on every line.
-- **Every position.** A name counts wherever it stands: in an expression, in a type, as the head of
-  a record literal. A type is enough to make a value by reflection.
-- **Namespace level.** Not functions, not read against write. The message of `ant add` and
-  `ant update` names the function and the place; the lock stays one word per namespace.
-- **Built-in packages.** The column also holds the path of each built-in package the source imports,
-  `sqlite` or `postgres` (Built-in packages, below).
-- **On a gain.** When a package that is already in the lock names a namespace it did not, the
-  command prints the place and asks. With standard input not a terminal it fails, and `-y` answers
-  yes.
-
-```
-$ ant update yaml
-github.com/ant-src/yaml 1.2.0 to 1.3.0
-  gains Cmd: parser.ant:41:12 Cmd.run
-accept? [y/N]
-```
-
-**What it means.** A package whose line names none of the five cannot, by its own source, open a
-file, make a connection, start a process or read the environment. It can still use what its caller
-passes in (a handle, a function, a `Cmd`, or a type that holds one, from which reflection builds
-it), and call what other packages export. Clock, sleep, randomness, printing, panics and loops are
-open to all code. A package that names `File` for a good reason can misuse it: two npm attacks of
-2024 and 2025 used no new capability. So the column is a signal for review, not a sandbox.
-
-**What it needs.** The list of names is exact, and about 110 lines (a prototype pass, measured). But
-`ant run` does no checking, and on master today a package that names none of the five can still
-cause effects. Five things make the statement above true:
-
-1. Imports are contained (Imports, above). Today `../..`, an absolute path and `/dev/stdin` load.
-2. A built-in cannot be assigned. Today `Path.join = func...` in a dependency runs, and the program
-   then gets the dependency's `Path.join`. `ant check` rejects it.
-3. A value's namespace is found by its type and not by a name. Today a module file named `Os.ant`,
-   imported as `O`, sends `O.platform()` to the real `Os`.
-4. Three rules of the checker become load errors for every program: no assignment to an import or
-   through one; a namespace, built-in or imported, is not a value; an import reads only what its
-   module exports, except in a test file. All three can be told from the syntax tree and the names
-   the loader already resolves.
-5. The pass reads types and literal heads as well as expressions.
-
-Items 2 and 3 are bugs whatever becomes of this proposal.
-
 ## Running a package
 
 ```json
@@ -476,8 +414,8 @@ number could select nothing.
 - A binary that lacks the version is a load error with status 2: `this ant has no sqlite@2`.
 - Nothing records which release of Ant a program needs, for a built-in package as for the prelude. A
   program that uses a function added later fails on an older `ant` as any use of an unknown member
-  does: in `ant check`, at load for `Sqlite.backup(db)` (Namespaces in the lock, item 4), and when
-  the line runs for `db.backup()`. The message names the version of `ant`.
+  does: in `ant check`, and under `ant run` when the line runs. The message names the version of
+  `ant`.
 
 **Compatibility.** From `sqlite@1` on, a version never breaks: a release of Ant only adds to it. A
 changed API is the next version, `sqlite@2`, and the binary carries both, as Go carries `math/rand`
@@ -495,18 +433,13 @@ chooses, and until then can hold both, each under its own name:
   release of Ant. It is one version, where another package has a line for each minor version below
   1.0.
 
-**In the lock.**
+**In the lock.** A built-in package has a line as any package, so the lock lists everything the
+program requires, with the word `builtin` in place of the hash:
 
 ```
-github.com/someone/orm 0.2.0 h1:Zk3qM…= sqlite
+github.com/someone/orm 0.2.0 h1:Zk3qM…=
 sqlite 1 builtin
 ```
-
-- The line of a built-in package has the word `builtin` in place of the hash.
-- A built-in package counts as an effectful namespace. A package whose own source imports one has
-  that path in its namespaces column, and gaining one is asked about as gaining `File` is. `sqlite`
-  opens files and `postgres` opens connections, and the package that calls them names neither `File`
-  nor `Net`.
 
 **Other hosts.** The mechanism is the one a host uses today to add a namespace to the prelude
 (`ant.WithNamespace`: signatures and a map of Go functions), bound by an import and not in every
@@ -522,8 +455,7 @@ module.
 ## Phases
 
 1. **Core.** The import forms, `ant.json`, selection, `ant.lock`, the four commands, fetching from a
-   proxy with the checksum log, the store, script pins and script locks, the namespaces column and
-   what it needs.
+   proxy with the checksum log, the store, script pins and script locks.
 2. **Reach.** Fetching from the forge directly, which also covers private repositories;
    `ant run path@version` and `bin`; `ant vendor`, which writes the selected packages as a tree in
    the project, for an embedding host and the wasm build; overrides.
@@ -544,10 +476,9 @@ lock. The mechanism is part of phase 1, and each package comes when its own prop
 - `ant-lang.md` section 10: the four forms of an import path in place of "a file path relative to
   the importing file"; the project file; identity and containment of a module in a package; dev
   dependencies in Tests; the load errors of Scripts gain an unknown dependency and a lock that is
-  missing or out of date. Section 4, Checking and running: the three rules that become load errors.
-  Section 8: the path of a frame in a package.
+  missing or out of date. Section 8: the path of a frame in a package.
 - `packages.md`, new: `ant.json`, lines and selection, `ant.lock`, the commands, fetching, the
-  store, integrity, the namespaces column, built-in packages.
+  store, integrity, built-in packages.
 - `ant-lang.md` section 10, Declaration files: a declaration file as the source of a built-in
   package, whose unqualified names are the module's exports and not names of the prelude.
 - The Go API: `ant.Package` and `ant.WithPackage`, beside `ant.Namespace` and `ant.WithNamespace`.
@@ -560,14 +491,13 @@ lock. The mechanism is part of phase 1, and each package comes when its own prop
 
 ## Costs
 
-Sizes are estimates, except where a prototype is named.
+Sizes are estimates, except where measured.
 
 - A new dependency of the `ant` command, `golang.org/x/mod`, for versions, path encoding, the zip
   rules, the tree hash and the checksum log's client. The module has only `golang.org/x/text` today.
 - Selection is small when copied in its plain form; Go's own, with parallel loading and downgrades,
   is about 820 lines.
-- The namespaces pass is about 110 lines (prototype). The lock is a line format with one reader and
-  one writer.
+- The lock is a line format with one reader and one writer.
 - Selection downloads the whole zip of every version it reaches, selected or not, since a package's
   requirements are in its `ant.json` and the protocol has no request for one file. Packages are
   source, so this is small, and it happens only in the four commands that select.
@@ -575,7 +505,6 @@ Sizes are estimates, except where a prototype is named.
   package it loads, with no network when the store has them. A program without one looks for
   `ant.json` in the directories above it.
 - The wasm build gains the import forms and nothing that fetches.
-- Three checker rules are enforced a second time, at load.
 
 **Built-in packages.** The mechanism is small: a host namespace that is bound by an import. The
 packages are not. Measured on 2026-12-03 with ant master `ec9547ab` and Go 1.27.1, built as a
@@ -615,8 +544,8 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 - **An untagged commit as a version.**
 - **Signatures and provenance.** Provenance says which workflow built a release, not that its source
   was the intended one, and malicious releases of 2026 were published through trusted publishing.
-- **Enforcing the namespaces at run time,** and permissions declared by a package's author. The
-  first would also stop a package from using a handle its caller passed.
+- **A sandbox or permissions for a package.** What a package may reach is neither declared nor
+  limited. A list of what it does reach is in Later.
 - **`ant doc` for a dependency's name,** and a site that lists packages.
 
 ## Later
@@ -630,6 +559,18 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
   seen.
 - **Retractions.** A warning when a locked version was withdrawn; it never changes a locked program.
 - **A language version** in `ant.json`, when a release changes what existing source means.
+- **What a package can reach.** A lock line could end with the effectful namespaces the package's
+  own source names, among `Cmd`, `File`, `Http`, `Net` and `Os`. A YAML parser whose next version
+  names `Cmd` would then show in the diff of the lock, and `ant update` could ask before taking it.
+  Ant can list them cheaply, since a namespace is always written by its name (a prototype pass is
+  about 110 lines), and capcheck commits such a list for Go. In a study of npm, 27 of 5,042 updates
+  gained a permission (Ferreira et al., 2021). It is left out for what it brings with it. `ant run`
+  would have to refuse three things that only `ant check` refuses today, or the list can be got
+  around: an assignment to or through an import, a namespace used as a value, and a read of what a
+  module does not export. Every later feature would have to keep an effect from being reached
+  without its name. And it stays a signal for review, not a sandbox: a package that names `File` for
+  a good reason can misuse it, as two npm attacks of 2024 and 2025 did with no new capability. The
+  format number of the lock lets the column come later.
 - **Removing unused packages from the store,** raising the pins of a script, and JSON output for the
   four commands.
 
@@ -656,12 +597,6 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
   failure modes.
 - **A directory of packages in each project,** as `node_modules` or Zig's `zig-pkg`. Easy to inspect
   and to patch. `ant vendor` gives it to those who need it without making it the default.
-- **Checking a package when it enters the store,** in place of the three load rules. It would reuse
-  `ant check` whole. But a package would be checked against the versions it names and run against
-  the versions selected, so a rule that depends on what another package exports would not hold, and
-  every fetch would run the checker.
-- **Recording reach,** a read and write split, or a client and server split, in the column. Reach
-  saturates, and where tools split read from write the measured difference is small.
 - **`cmd/` as the place for commands,** as Go. It needs no field, but telling a script from a
   library means parsing each file, and a command's name would be its file's.
 - **Go packages as namespaces of the prelude,** `Sqlite` beside `Http`. No import, no `ant.json`, no
@@ -682,8 +617,7 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
   runs as a process beside `ant`, as a Terraform provider does, needs a build and a release per
   package and platform, a hash per platform in the lock, and a protocol between the two. A
   WebAssembly module is one file for every platform, but needs an engine in every `ant`, and Go
-  compiled to WASI cannot open a connection, which two of the three clients must. In all three the
-  namespaces column has no Ant source to read.
+  compiled to WASI cannot open a connection, which two of the three clients must.
 - **A build of `ant` per project,** with the Go packages the project names, as xcaddy builds Caddy
   and xk6 builds k6. It needs a Go toolchain wherever `ant` is used, or a service that builds. A
   program that embeds Ant is that build, for those who want one.
@@ -693,47 +627,36 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 
 ## Open questions
 
-1. **The three load rules.** They make `ant run` refuse what only `ant check` refused. Accept that,
-   or check a package on entry to the store? Leaning: the load rules, for the reason in
-   Alternatives.
-2. **Private functions on a type.** `p.secret()` on a value of another package's type is found at
-   run time, where privacy is not checked, so the third load rule cannot see it. Check it in the
-   interpreter's dot call, or leave it? Leaning: check it there, one comparison when the function is
-   not exported.
-3. **`bin` or `cmd/`, and `ant install`.** Leaning: `bin`, and `ant install` later as a launcher on
+1. **`bin` or `cmd/`, and `ant install`.** Leaning: `bin`, and `ant install` later as a launcher on
    the `PATH` that calls `ant run path@version`.
-4. **Asking on a gain.** Is a question right for `ant update`, or should it only print? Leaning:
-   ask; in the npm study a gain was one update in two hundred.
-5. **Google's proxy as the default.** It works and nothing forbids it, but nothing allows it either,
+2. **Google's proxy as the default.** It works and nothing forbids it, but nothing allows it either,
    and the records are permanent. Leaning: use it, keep `ANT_PROXY`, and add direct fetching in
    phase 2 so that Ant never depends on it alone.
-6. **Paths that differ only in case.** `github.com/Ant-Src/yaml` and `github.com/ant-src/yaml` are
+3. **Paths that differ only in case.** `github.com/Ant-Src/yaml` and `github.com/ant-src/yaml` are
    one repository on GitHub and two packages here. Requiring lower case would settle it if every
    forge matches paths without regard to case, which is not verified for GitLab and Codeberg.
-7. **A repository that also has a `go.mod`.** Go's rules then apply to it on the proxy, and from
+4. **A repository that also has a `go.mod`.** Go's rules then apply to it on the proxy, and from
    major version 2 they want `/v2` in the module path. Not measured.
-8. **A package written for a host.** Its source names what a host's declaration file declares. Where
-   does that file live in a package, and are a host's namespaces in the column? Leaning: by name,
-   since nothing is known about what they can do. The same question holds for a host's own built-in
-   packages: the `ant` command has no declarations to check their callers with.
-9. **The REPL.** Does it read names through the project file of the current directory?
-10. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to
-    8.7 MiB to a binary of 11.5. Leaning: each package's proposal states its size and its Go
-    library, and this proposal sets no limit.
-11. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
-    `import "sqlite"` and take what the binary has, since nothing is fetched? Leaning: pin. One rule
-    for every package, and the version says which API the script was written for.
-12. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
-    programs on it. Leaning: a version from 1 on leaves only with a major release of Ant.
-13. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant
+5. **A package written for a host.** Its source names what a host's declaration file declares. Where
+   does that file live in a package? The same question holds for a host's own built-in packages: the
+   `ant` command has no declarations to check their callers with.
+6. **The REPL.** Does it read names through the project file of the current directory?
+7. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to 8.7
+   MiB to a binary of 11.5. Leaning: each package's proposal states its size and its Go library, and
+   this proposal sets no limit.
+8. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
+   `import "sqlite"` and take what the binary has, since nothing is fetched? Leaning: pin. One rule
+   for every package, and the version says which API the script was written for.
+9. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
+   programs on it. Leaning: a version from 1 on leaves only with a major release of Ant.
+10. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant
     over a few Go functions. Leaning: not now; declarations and Go only, as the prelude.
 
 ## Sources
 
-Measured on 2026-12-02: the proxy, checksum log and forge requests in Fetching and Phases, and the
-three failures in Namespaces in the lock (items 1 to 3). Measured on 2026-12-03: the sizes, start-up
-times and module counts of Costs, and that Go 1.27.1 builds `encoding/json` on `encoding/json/v2`.
-Everything else is from the pages below.
+Measured on 2026-12-02: the proxy, checksum log and forge requests in Fetching and Phases. Measured
+on 2026-12-03: the sizes, start-up times and module counts of Costs, and that Go 1.27.1 builds
+`encoding/json` on `encoding/json/v2`. Everything else is from the pages below.
 
 - Go modules, the proxy protocol and the checksum database: <https://go.dev/ref/mod>
 - Google's proxy, what it keeps and logs: <https://proxy.golang.org/>
@@ -754,8 +677,6 @@ Everything else is from the pages below.
 - Capslock and capcheck: <https://github.com/google/capslock/blob/main/docs/capabilities.md>,
   <https://github.com/git-pkgs/capcheck>
 - Ferreira et al., a permission system for npm packages: <https://arxiv.org/abs/2103.05769>
-- Permissions in 5,400 Deno packages:
-  <https://www.ndss-symposium.org/wp-content/uploads/2025-284-paper.pdf>
 - Attacks with no new capability:
   <https://tag-security.cncf.io/community/catalog/compromises/2024/solana_web3js/>,
   <https://www.aikido.dev/blog/npm-debug-and-chalk-packages-compromised>
