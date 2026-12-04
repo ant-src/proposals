@@ -182,6 +182,10 @@ And the rules for the file as a whole:
   hold both (Versions and selection).
 - An unknown field is an error in the `ant.json` of the project at hand and is ignored in a
   dependency's, so a later field such as `scripts` does not break an older `ant`.
+- A dependency's `ant.json` is checked when the package is fetched: `main`, `bin` and `dependencies`
+  by the rules above. A package that fails is refused, as one with no `ant.json` is. Its
+  `devDependencies` are not read. Whether `main` names a file that exists is found at the import
+  that needs it.
 - The package's own version is not in the file. A tag says it, and a file that also said it could
   disagree.
 - A command that changes the file writes it whole, in one form: two spaces of indentation, the
@@ -212,7 +216,8 @@ to the end. A file may follow. Without one the `main` file is meant.
 
 Anything else is an error. That includes an absolute path, which the loader accepts today though the
 spec does not mention it, and `"util.ant"`, whose message offers `"./util.ant"`. Every import in
-Ant's tests and docs already starts with `./` or `../`.
+Ant's test programs and docs already starts with `./` or `../`. Three tests of the session in Go
+write `"lib.ant"`, and change.
 
 - **The project file.** A program's project file is the `ant.json` in the directory of its root
   module or the nearest directory above, up to the root of the file system. The search starts from
@@ -229,13 +234,22 @@ Ant's tests and docs already starts with `./` or `../`.
   path after a name has no `..`, and a package holds no symlinks.
 - **Identity.** A module in a package is identified by the package's path, its line and the file's
   path. Two names for one package are one module and one set of types.
-- **Errors at an import.** `missing-module`: a name the project file does not declare, a dependency
-  with no `main`, a file the package does not hold. `import`: a path in none of the four forms, a
-  dev dependency outside a test file, a pinned path in a program that has a project file or in a
-  file of a package, a path that leaves its package, two pins of one line that disagree. What is
-  wrong with a project as a whole is reported once and not at each import (Loading a program).
+- **Errors at an import.** `missing-module`: a name the project file does not declare, also when
+  there is no project file; a dependency with no `main`; a file the package does not hold. When `./`
+  before such a path would name a file, the message offers it. `import`: a path in none of the four
+  forms, a dev dependency outside a test file, a pinned path in a program that has a project file or
+  in a file of a package, a path that leaves its package, two pins of one line that disagree. What
+  is wrong with a project as a whole is reported once and not at each import (Loading a program).
 - **Traces.** A frame in a package names its file as `github.com/ant-src/yaml@1.2.0/parser.ant`, not
-  by its place in the store. Diagnostics name it the same way.
+  by its place in the store: in the report of a panic and in `Panic.Frame`. So a trace reads the
+  same on every machine.
+- **Diagnostics** name a file of the store by its real path, and so do the language server and the
+  debugger. A tool opens the file by that path, and `ant check` reads the source lines it prints
+  from it.
+- **A file of the store as a root,** as when an editor opens a dependency, is read as a file of its
+  own package. Its project file is the package's `ant.json`, with unknown fields ignored, and its
+  lock is the package's own `ant.lock`, when the tree holds one. `ant run path@version` will use the
+  same rule (Running a package). The language server reports nothing for such a file.
 - **Through an `fs.FS`,** as an embedding host and the wasm build read sources, there is no project
   file and no store until `ant vendor` (Phases). The first form works as today, and a name or a
   pinned path is `missing-module`, with a message that says packages cannot be loaded there.
@@ -313,9 +327,12 @@ github.com/someone/httpx 0.4.1 h1:Zk3qM…=
 - `ant run`, `ant check`, `ant test` and the editor tools read it and never write it. In a project
   with dependencies and no lock, or a lock out of date, a program that imports a package does not
   load: a load error with status 2 whose message names `ant lock` (Loading a program).
-- A reader takes the lines in any order. So a merge conflict is settled by keeping the lines of both
-  sides and running `ant lock`, which keeps the hash of every line it still needs. Two lines with
-  one path and version and two hashes are an error that names both.
+- A reader takes the lines in any order, skips a blank line, and takes a line that ends in a
+  carriage return and a newline, as a checkout on Windows may give, or a last line with no newline.
+  Any other line that is not three fields makes the lock malformed.
+- So a merge conflict is settled by keeping the lines of both sides and running `ant lock`, which
+  keeps the hash of every line it still needs. Two lines with one path and version and two hashes
+  are an error that names both.
 
 ## Scripts
 
@@ -343,8 +360,9 @@ import "github.com/ant-src/yaml@1.2.0/schema.ant" Schema
 ## Loading a program
 
 Every command that loads a program takes these steps before it reads a module of a package:
-`ant run`, `ant check`, `ant test`, `ant doc`, `ant code`, `ant dap` and the REPL. They fetch what
-is missing and write neither `ant.json` nor a lock.
+`ant run`, `ant check`, `ant test`, `ant dap` and the REPL fetch what is missing, and `ant lsp` and
+`ant code` take the steps without fetching. None writes `ant.json` or a lock. `ant doc` and
+`ant fmt` read one file and load no program.
 
 1. **Read the program's own files:** the root and what it imports by relative path, at any depth.
    When none of them imports a package, the steps end here and the program loads as today, whatever
@@ -363,22 +381,30 @@ importing file's project or package. The path and line give a version, through t
 selection. The version gives a directory of the store.
 
 - **A failure** of a step is a load error: status 2 from `ant run`, `ant check` and `ant test`. Its
-  code is `missing-module`, since a module could not be had. It is reported once, about the file at
-  fault and with no position: the `ant.json`, the lock, or the script. The imports it leaves
-  unresolved report nothing more.
-- **What fails so:** an `ant.json` or a lock that cannot be read or is malformed, a missing lock,
-  one out of date, a package that is not in the store and cannot be fetched, a tree that does not
-  match its lock line, and a repository with no `ant.json`.
+  code is `missing-module`, since a module could not be had. It is reported once, about a file and
+  with no position. The imports it leaves unresolved report nothing more.
+
+  | Fault                                                                                       | The file it is about   |
+  | ------------------------------------------------------------------------------------------- | ---------------------- |
+  | The project's `ant.json` cannot be read or is malformed, or it has dependencies and no lock | That `ant.json`        |
+  | The lock is malformed or out of date                                                        | The lock               |
+  | A package the lock names cannot be fetched, does not match its line, or is refused          | The lock               |
+  | The same of a package, in a script with no lock                                             | The script at the root |
+
+- **A package is refused** when its repository has no `ant.json` or a malformed one, or its tree
+  breaks a rule for file names (Fetching).
 - **Once per run.** A command that loads many programs of one project, as `ant check` and `ant test`
   do, checks its lock once.
 - **Programs apart.** `ant check` checks the files it is given together when they have the same
   project file. A script with pins is a program of its own, since two scripts may pin differently.
 - **A fetch says so,** in one line on standard error: `ant: fetching github.com/ant-src/yaml 1.2.0`.
-- **The language server does not fetch.** A package that the store lacks is the same error there,
-  and its message names `ant check`, which fetches.
-- **The REPL** takes the steps when an input first imports a package, not when it starts. With no
-  project file, an input whose pins would change the version of a package already loaded is an
-  error.
+- **The language server does not fetch,** and `ant code` reads as it does. A package that the store
+  lacks is the same error there, and its message names `ant check`, which fetches. The server shows
+  a failure of a step on every import of a package in the open file, since a diagnostic about
+  another file would not be seen.
+- **The REPL** takes the steps at each input that imports a package, not when it starts, so a
+  dependency added from another terminal is seen. A package that is loaded keeps its version for the
+  session: an input that would change it is an error whose message names `:reset`.
 
 ## Commands
 
@@ -389,18 +415,21 @@ selection. The version gives a directory of the store.
 | `ant update [name...]`                     | Raises the named dependencies, or all, to the highest release of their line         |
 | `ant lock [file.ant]`                      | Selects again and writes `ant.lock`, or the lock of a script                        |
 
-- These four are the only commands that write `ant.json` or a lock. Every other command fetches what
-  a lock names when the store lacks it, and changes nothing.
+- These four are the only commands that write `ant.json` or a lock. The commands that load a program
+  fetch what a lock names when the store lacks it, and change nothing (Loading a program).
 - Each works on the project file of the current directory: the `ant.json` there or the nearest
   above. `ant add` creates `ant.json` in the current directory when there is none. `ant lock` with a
   file works on that script.
 - Each changes all or nothing. `ant.json` and the lock are written only after everything was
   selected and fetched.
 - Each prints what changed in the lock to standard output: `+ path version` for a line added and
-  `- path version` for a line removed. A version that changed is one of each.
-- Status is 0 on success, 2 for wrong usage, and 1 for any other failure: no project file where one
-  is needed, a package that cannot be fetched or is refused, a name that is not a dependency, a
-  version that has no tag.
+  `- path version` for a line removed. A version that changed is one of each. The lines are in the
+  order of the lock, by path and then version. A line never changes its hash alone, since a version
+  that the lock names keeps it.
+- Status is 0 on success and 2 for wrong usage: an unknown flag, a missing argument, or an argument
+  that is not a name, a path or a version in form, as `ant add yaml` and `ant add host/x@v1.2` are.
+- Status is 1 for any other failure: no project file where one is needed, a package that cannot be
+  fetched or is refused, a name that is not a dependency, a version that has no tag.
 
 **`ant add`** takes one or more of `[name:]path[@version]`.
 
@@ -413,6 +442,8 @@ selection. The version gives a directory of the store.
   - When that name is taken or is not a name, or several entries have the path, the command stops
     and asks for `name:`.
 - With a name, the entry of that name is replaced, or a new one is added.
+- A change that would give one path and line two names is refused, with a message that names the
+  entry that has it. To rename an entry, remove it and add it again.
 - The entry goes to `devDependencies` with `--dev` and to `dependencies` without, and leaves the
   other section.
 
@@ -428,7 +459,8 @@ selection. The version gives a directory of the store.
 
 **`ant lock`** selects again and writes `ant.lock` beside the project file, or `file.ant.lock`
 beside the real path of a script. When nothing is required it writes no file and removes one that
-exists.
+exists. A file that has a project file above it is not a script of its own: `ant lock file.ant` is
+then an error whose message names `ant lock`.
 
 **The hash of a lock line** is found the same way by all four:
 
@@ -515,9 +547,9 @@ github.com/ant-src/yaml@1.2.0-5ead7b3c…/
 - **Entry.** The tar stream is unpacked into a new directory under `tmp` in the store. Each file is
   created new and never over one that is there, so a tree that the disk cannot hold as it is fails
   here. The tree is hashed from the bytes of the stream, and the hash is compared with the lock when
-  a lock names the version (Integrity). Then the files are made read-only and the directory is
-  renamed into place. When another process got there first, the rename fails and the new directory
-  is dropped.
+  a lock names the version (Integrity). A tree that does not match is dropped and never enters the
+  store. Then the files are made read-only and the directory is renamed into place. When another
+  process got there first, the rename fails and the new directory is dropped.
 - **Trusted.** A directory that is there is whole and holds what its name says. It is not hashed
   again.
 - **Read in place.** The loader reads a package from the store. A project has no directory of
@@ -716,9 +748,9 @@ For phase 1:
   lock that is missing or out of date. Section 8: the path of a frame in a package.
 - `packages.md`, new: `ant.json`, lines and selection, `ant.lock`, loading a program, the commands,
   fetching, the store, integrity.
-- The Go API: `ant.WithStore()`, which lets `Load`, `Check` and a session read the project file, the
-  lock and the store, and fetch. Without it a program has relative imports only, as a host has
-  today.
+- The Go API: `ant.WithStore(dir)`, which lets `Load`, `Check` and a session read the project file,
+  the lock and the store in that directory, and fetch. Without it a program has relative imports
+  only, as a host has today.
 - `check.md`: the new cases of `missing-module` and `import`; no warnings for a package in the
   store.
 - `test.md`: a test file imports dev dependencies; the lock is read before any test runs.
@@ -747,23 +779,31 @@ the proposal is removed when the last step lands.
    path today, the first pass over the program's own files, and the lookups of Loading a program
    behind one interface in `loader.Config`. With none set, an import of a package is
    `missing-module`, which is all an `fs.FS` gets.
-5. **The Go API and the commands:** `ant.WithStore()` sets that interface, and the `ant` command
+5. **The Go API and the commands:** `ant.WithStore(dir)` sets that interface, and the `ant` command
    passes it wherever it loads a program. Then the four commands in `cmd/ant`.
 6. **The language server** (`internal/lsp`): `imports.go`, `references.go` and `completion.go` join
-   an import path to a directory, and each has to take the other forms. It completes the names of
-   the project file, goes to a file in the store, never fetches, and refuses a rename that would
-   change a file of the store.
+   an import path to a directory, and each has to take the other forms. Completion writes `"m.ant"`
+   for a file beside the document today, and has to write `"./m.ant"`. It completes the names of the
+   project file, goes to a file in the store, never fetches, and refuses a rename that would change
+   a file of the store.
 7. **The docs** in `ant/docs`.
 
 Notes on the code as it is:
 
 - **`ant.WithStore` is opt-in.** A host that runs scripts it does not trust must not read an
-  `ant.json` above them, or run `git` for them.
+  `ant.json` above them, or run `git` for them. The host gives the directory, and the `ant` command
+  gives `ANT_STORE` or its default, so the library reads no setting of its own. `git` runs with the
+  environment of the process, not with what `WithEnv` gives the program. Beside `WithFS` the option
+  does nothing, since sources then come from the `fs.FS` alone.
 - **`ant check` groups its roots** by the declaration files beside them today (`ant.Check`). It
   groups them by project file as well.
-- **A module has two paths in the loader.** The key is the file's real path, which stays, so a file
-  of the store is one module however it is reached. The display path is what messages and traces
-  show, and for a file of the store it becomes `path@version/file`.
+- **A module's path stays a real path.** `ast.File.Path` is what messages show, and it is also the
+  path that `ant check`, the language server and the debugger open the file by. So for a file of the
+  store it stays the path in the store, and the module gets a second name, `path@version/file`, used
+  only where a trace is written and where `Panic.Frame` is filled.
+- **The session keeps an import in force** by writing the module's absolute path into it (`remember`
+  in `session.go`) and giving it to every later load. An absolute path is no longer a form, so the
+  loader has to take such an import as one that is resolved already.
 - **`golang.org/x/mod`** has the version order (`semver`), the tree hash (`sumdb/dirhash`), the `!`
   form of a path (`module.EscapePath`) and the rule for file names (`module.CheckFilePath`). Its
   `semver` takes `v1.2` as a version, so a tag is a version only when it is its own canonical form.
@@ -788,8 +828,8 @@ Notes on the code as it is:
   `ant add example.test/yaml` then fetches `/tmp/repos/yaml.git`. The last two lines keep the
   machine's own git settings out, and `ANT_STORE` points at a temporary store.
 
-- The conformance programs in `ant/tests` need no `git` either: a store that is filled in advance,
-  with `ANT_STORE` pointing at it.
+- The conformance programs in `ant/tests` need no `git` either: a store that is filled in advance
+  and given to `ant.WithStore`.
 - Cases that are easy to miss: a tag that moved between two fetches; a tree with a symlink, and one
   with two names that differ only in case; a server that cannot fetch one commit; two processes that
   fetch one version at once; a lock that holds the lines of both sides of a merge; no `git` on the
@@ -813,7 +853,7 @@ Sizes are estimates, except where measured.
 - The lock is a line format with one reader and one writer.
 - Selection downloads the whole archive of every version it reaches, selected or not, since a
   package's requirements are in its `ant.json`. Packages are source, so this is small, and it
-  happens only in the four commands that select.
+  happens only in the four commands and in a script that runs with no lock.
 - At run time a program that imports a package reads `ant.json`, `ant.lock`, and the `ant.json` of
   each package the lock names, with no network when the store has them. A program that imports none
   reads nothing more than today.
