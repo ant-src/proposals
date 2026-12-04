@@ -201,6 +201,10 @@ Ant's tests and docs already starts with `./` or `../`.
 - **Traces.** A frame in a package names its file as `github.com/ant-src/yaml@1.2.0/parser.ant`, not
   by its place in the store.
 - **Warnings.** `ant check` reports errors in a package from the store and not warnings.
+- **Host names.** A package written for a host names what that host adds to the prelude. Its modules
+  are checked as every module of the program is: with the host's own signatures, or with the
+  declaration file beside the program's root (`ant-lang.md` section 10, Declaration files). A
+  declaration file inside a package is read only when a file beside it is the program's root.
 
 ## Versions and selection
 
@@ -481,7 +485,9 @@ module.
 
 - A Go program that embeds Ant has no built-in package until it adds one, with
   `ant.WithPackage(sqlite.Package)`. Embedding Ant does not link a database engine.
-- A host can build in packages of its own in the same way, under a path with a dot that it owns.
+- A host can build in packages of its own in the same way, under a path with a dot that it owns. A
+  script that imports one is checked only inside that host: the `ant` command does not have the
+  package, and a declaration file cannot describe one yet (Later).
 - The wasm build has none. A browser gives no sockets and no files, and size counts most there.
 - A program that requires a built-in package its host does not have fails to load, with
   `missing-module` and a message that names the host and not a missing file.
@@ -614,6 +620,8 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
   without its name. And it stays a signal for review, not a sandbox: a package that names `File` for
   a good reason can misuse it, as two npm attacks of 2024 and 2025 did with no new capability. The
   format number of the lock lets the column come later.
+- **A declaration file for a package.** A way to give the `ant` command the signatures of a package
+  that only a host has, as a declaration file beside the root gives it a host's namespaces today.
 - **`ant install`.** A launcher on the `PATH` that calls `ant run path@version` for a `bin` entry.
 - **Removing unused packages from the store,** raising the pins of a script, and JSON output for the
   four commands.
@@ -691,19 +699,16 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 
 ## Open questions
 
-1. **A package written for a host.** Its source names what a host's declaration file declares. Where
-   does that file live in a package? The same question holds for a host's own built-in packages: the
-   `ant` command has no declarations to check their callers with.
-2. **The REPL.** Does it read names through the project file of the current directory?
-3. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to 8.7
+1. **The REPL.** Does it read names through the project file of the current directory?
+2. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to 8.7
    MiB to a binary of 11.5. Leaning: each package's proposal states its size and its Go library, and
    this proposal sets no limit.
-4. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
+3. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
    `import "sqlite"` and take what the binary has, since nothing is fetched? Leaning: pin. One rule
    for every package, and the version says which API the script was written for.
-5. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
+4. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
    programs on it. Leaning: a version from 1 on leaves only with a major release of Ant.
-6. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant over
+5. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant over
    a few Go functions. Leaning: not now; declarations and Go only, as the prelude.
 
 ## Sources
