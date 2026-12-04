@@ -437,8 +437,9 @@ import "sqlite" Sqlite
 - **Not fetched.** It is not in the store and has no hash. A program whose packages are all built in
   needs no network, also on its first run.
 - **A script** pins it as any package: `import "sqlite@1" Sqlite`.
-- **Scope.** This proposal says how such a package is named, versioned and locked. Which packages
-  are built in, and the API of each, are proposals of their own.
+- **Scope.** This proposal says how such a package is named, versioned and locked, and builds in
+  none. The packages come later, each with a proposal of its own that states its API, its Go library
+  and what it adds to the binary (Costs). No limit on size is set here.
 
 **Versions.** The version of a built-in package is one number, `sqlite@1`. It is the package's own,
 apart from the version of `ant`, and it changes only when the API changes in a way that breaks a
@@ -700,15 +701,12 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 ## Open questions
 
 1. **The REPL.** Does it read names through the project file of the current directory?
-2. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to 8.7
-   MiB to a binary of 11.5. Leaning: each package's proposal states its size and its Go library, and
-   this proposal sets no limit.
-3. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
+2. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
    `import "sqlite"` and take what the binary has, since nothing is fetched? Leaning: pin. One rule
    for every package, and the version says which API the script was written for.
-4. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
+3. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
    programs on it. Leaning: a version from 1 on leaves only with a major release of Ant.
-5. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant over
+4. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant over
    a few Go functions. Leaning: not now; declarations and Go only, as the prelude.
 
 ## Sources
