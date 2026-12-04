@@ -190,6 +190,10 @@ Ant's tests and docs already starts with `./` or `../`.
   module or the nearest directory above. Every file of the program outside the store reads names
   through it. A file in the store reads names through the `ant.json` at the root of its own package,
   `dependencies` only. So `yaml` may mean different packages in two packages.
+- **The REPL** has no root module. It reads names as a file in the current directory would: through
+  the `ant.json` there or the nearest above and that project's lock, or with pinned imports when
+  there is none. A relative path is resolved against the current directory, as today. The REPL
+  writes neither file, and an import that fails ends the input and not the session.
 - **Containment.** A file in a package imports files of the same package by relative path, and its
   declared dependencies by name, and nothing else. A relative path may not leave the package root, a
   path after a name has no `..`, and a package holds no symlinks.
@@ -436,7 +440,9 @@ import "sqlite" Sqlite
   and a member cannot be assigned.
 - **Not fetched.** It is not in the store and has no hash. A program whose packages are all built in
   needs no network, also on its first run.
-- **A script** pins it as any package: `import "sqlite@1" Sqlite`.
+- **A script** pins it as any package: `import "sqlite@1" Sqlite`. Nothing is fetched, but the
+  version says which API the script was written for. A bare `import "sqlite"` in a script is an
+  error whose message offers `sqlite@1`.
 - **Scope.** This proposal says how such a package is named, versioned and locked, and builds in
   none. The packages come later, each with a proposal of its own that states its API, its Go library
   and what it adds to the binary (Costs). No limit on size is set here.
@@ -465,6 +471,7 @@ chooses, and until then can hold both, each under its own name:
 { "dependencies": { "sqlite": "sqlite@2", "sqlite1": "sqlite@1" } }
 ```
 
+- A version from 1 on leaves the binary only with a major release of Ant.
 - Two versions need not be two implementations. In Go 1.27 `encoding/json` is built on
   `encoding/json/v2`. Here an old version can be a layer over the new one, with one engine in the
   binary.
@@ -510,9 +517,9 @@ lock. The mechanism is part of phase 1, and each package comes when its own prop
 ## Spec changes
 
 - `ant-lang.md` section 10: the four forms of an import path in place of "a file path relative to
-  the importing file"; the project file; identity and containment of a module in a package; dev
-  dependencies in Tests; the load errors of Scripts gain an unknown dependency and a lock that is
-  missing or out of date. Section 8: the path of a frame in a package.
+  the importing file"; the project file, also for the REPL; identity and containment of a module in
+  a package; dev dependencies in Tests; the load errors of Scripts gain an unknown dependency and a
+  lock that is missing or out of date. Section 8: the path of a frame in a package.
 - `packages.md`, new: `ant.json`, lines and selection, `ant.lock`, the commands, fetching, the
   store, integrity, built-in packages.
 - `ant-lang.md` section 10, Declaration files: a declaration file as the source of a built-in
@@ -621,6 +628,10 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
   without its name. And it stays a signal for review, not a sandbox: a package that names `File` for
   a good reason can misuse it, as two npm attacks of 2024 and 2025 did with no new capability. The
   format number of the lock lets the column come later.
+- **An Ant part in a built-in package.** A built-in package is a declaration file and Go functions,
+  as the prelude is. Some of an API is shorter in Ant over a few Go functions, and Ant source in the
+  binary could hold it. Until then such a layer is an ordinary package that requires the built-in
+  one. Adding it later breaks nothing, since a caller cannot tell which language a function is in.
 - **A declaration file for a package.** A way to give the `ant` command the signatures of a package
   that only a host has, as a declaration file beside the root gives it a host's namespaces today.
 - **`ant install`.** A launcher on the `PATH` that calls `ant run path@version` for a `bin` entry.
@@ -697,17 +708,6 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 - **The database clients in Ant,** over `Net.dial` and `Crypto`. No Go code and no size. But SQLite
   is an engine and could not be one of them, `Net` has no TLS for the other two, and each protocol's
   client would be written a second time.
-
-## Open questions
-
-1. **The REPL.** Does it read names through the project file of the current directory?
-2. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
-   `import "sqlite"` and take what the binary has, since nothing is fetched? Leaning: pin. One rule
-   for every package, and the version says which API the script was written for.
-3. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
-   programs on it. Leaning: a version from 1 on leaves only with a major release of Ant.
-4. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant over
-   a few Go functions. Leaning: not now; declarations and Go only, as the prelude.
 
 ## Sources
 
