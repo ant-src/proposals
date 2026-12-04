@@ -6,8 +6,8 @@
 
 A package is a git repository of Ant files with an `ant.json` at its root, published by pushing a
 version tag. A project lists the packages it uses in its own `ant.json`, each under a short name,
-and imports them by that name. There is no registry, no account, no version range, and nothing runs
-when a package is fetched.
+and imports them by that name. There is no registry, no account, no version range, and no code of a
+package runs when it is fetched.
 
 ```sh
 ant add github.com/ant-src/yaml                # under the name yaml
@@ -38,8 +38,9 @@ import "./config.ant" { Config }  // a file of the project, as today
 - `ant.lock` holds one line per package: its path, its version and a hash of its file tree.
 - A script with no `ant.json` writes the version in the import,
   `import "github.com/ant-src/yaml@1.2.0" Yaml`, and may have a lock of its own beside it.
-- Packages are fetched with Go's module proxy protocol, from Google's public proxy for now, and kept
-  once per machine in a store that the loader reads in place.
+- A package is fetched from its repository with the `git` command, the same way from any git server.
+  The first version has no proxy. A package is kept once per machine in a store that the loader
+  reads in place.
 - A package written in Go, such as `sqlite`, is built into the `ant` command and is imported under a
   name like any other, at a major version: `sqlite@1`. No native code is fetched, and from 1 on a
   version never breaks.
@@ -74,9 +75,11 @@ Four facts about Ant decide the shape:
   takes the highest minimum (minimal version selection): no solver, no lock, and a new release is
   never picked up unasked. A proxy serves each version as static files, `go.sum` holds a hash of the
   file tree, and a public checksum log records the first hash seen for every version. This proposal
-  takes the selection rule, the proxy protocol, the tree hash and the log. It leaves the `/v2` path
-  suffix, the line-based file, and `+incompatible`, which exists because a package without a
-  manifest was allowed and which one of Go's maintainers has said should have been done otherwise.
+  takes the selection rule and the tree hash. The proxy and the log come later, as they did in Go:
+  modules fetched from the repositories with the `git` command in Go 1.11, and the proxy and the log
+  became the default in Go 1.13. It leaves the `/v2` path suffix, the line-based file, and
+  `+incompatible`, which exists because a package without a manifest was allowed and which one of
+  Go's maintainers has said should have been done otherwise.
 - **npm, pnpm, Yarn.** `add`, `--dev`, a JSON manifest that maps names to sources, and aliases for a
   second version of one package. Taken as the surface. Left: ranges that resolve to the newest
   match, lifecycle scripts, and `node_modules`. pnpm keeps one store per machine and links files
@@ -93,8 +96,9 @@ Four facts about Ant decide the shape:
   the lock by the path the script was started with, so a symlinked script misses it. Deleting
   `uv.lock` resolves again to the newest allowed versions, which minimum selection does not do.
 - **Deno and Typst.** Deno's retrospective on URL imports names four problems: long URLs, tedious
-  version management, duplicate copies, and availability tied to the weakest host. A manifest,
-  selection and a proxy answer them. A single file still pins inline, `jsr:@std/x@1.2.3`, and Typst
+  version management, duplicate copies, and availability tied to the weakest host. A manifest and
+  selection answer the first three. The fourth stays until there is a proxy, and the store limits it
+  to the first fetch on a machine. A single file still pins inline, `jsr:@std/x@1.2.3`, and Typst
   does the same for every import, `@preview/name:0.1.0`, with no manifest and no lock. That is the
   script form here. Typst's registry is a git repository with review by pull request, which its
   maintainers plan to leave.
@@ -124,10 +128,10 @@ Four facts about Ant decide the shape:
 | A line is a major version, or a minor version below 1.0            | Incompatible lines coexist, each with its own types, and neither silently breaks a dependent       |
 | A second line gets a second name                                   | Names are local to a package, so `yaml` and `yaml1` are two entries of one `ant.json`              |
 | One file, `ant.lock`, one line per package                         | An upgrade changes one line; a conflict is settled by running `ant lock`                           |
-| Go's hash of the file tree                                         | Archive bytes change; the tree hash is the same from any source and is what the checksum log holds |
+| Go's hash of the file tree                                         | Archive bytes change; the tree hash is the same from any source, so a later proxy changes no locks |
 | A script pins in the import and may have a lock beside it          | The import already holds the string and binds the name; a script stays one file                    |
 | One read-only store per machine, read in place                     | The loader maps names to places, so nothing has to be laid out per project                         |
-| Go's proxy protocol, Google's proxy by default for now             | Static files, usable from a browser, nothing to host; another proxy is a setting                   |
+| Fetched with the `git` command from any git server; a proxy later  | One way for every host, with the credentials a user already has, and nobody in between             |
 | No `name`, `version` or language version in `ant.json`             | The path is the name and the tag is the version                                                    |
 | `main` and `bin` are fields, not conventions                       | Ant names files; a tool reads one small file to know what a package offers                         |
 | Go code comes only inside the binary, as a built-in package        | Nothing native is fetched or built; it is how a host already adds a namespace                      |
@@ -136,9 +140,10 @@ Four facts about Ant decide the shape:
 ## Packages and `ant.json`
 
 A **package** is a git repository with an `ant.json` at its root. Its **path** is the host and the
-repository, `github.com/ant-src/yaml`. A **version** of it is a tag `v1.2.0`, written `1.2.0`
-everywhere in Ant; a prerelease is `1.2.0-rc.1`. A repository holds one package, and a repository
-without an `ant.json` is not a package: `ant add` refuses it. `{}` is a complete `ant.json`.
+repository: `github.com/ant-src/yaml`, or `git.example.org/yaml` on a plain git server. A
+**version** of it is a tag `v1.2.0`, written `1.2.0` everywhere in Ant; a prerelease is
+`1.2.0-rc.1`. A repository holds one package, and a repository without an `ant.json` is not a
+package: `ant add` refuses it. `{}` is a complete `ant.json`.
 
 | Field             | Value                                                                        |
 | ----------------- | ---------------------------------------------------------------------------- |
@@ -213,8 +218,8 @@ selected   yaml 1.4.0, httpx 0.4.1
 
 - Nobody asked for `1.9.0`, so it is not taken. A version enters a program only when someone writes
   it in an `ant.json`, which is why a release published an hour ago cannot arrive by itself.
-- The result depends only on the `ant.json` files, and a version never changes, so two machines
-  select the same and a deleted lock is written again the same.
+- The result depends only on the `ant.json` files, so two machines select the same and a deleted
+  lock is written again the same, unless a tag was moved in between (Integrity).
 - Two lines of one package are two packages. A value of `Yaml.Node` from line `2` is not a
   `Yaml1.Node`.
 - To raise a dependency of a dependency, for a fix, add it to the project's own `dependencies`.
@@ -254,8 +259,8 @@ import "github.com/ant-src/yaml@1.2.0/schema.ant" Schema
 
 - The pins of the program's files are its requirements, and selection is the same. Two pins of one
   path and line must agree.
-- It runs with no lock. The first run fetches, checking each hash against the checksum log, and
-  later runs read the store.
+- It runs with no lock. The first run fetches, and later runs read the store. Nothing checks what
+  that first fetch brings (Integrity); a lock beside the script does.
 - `ant lock tool.ant` writes `tool.ant.lock` beside the script, in the format above. When that file
   exists, `ant run` requires it to be in date and checks every hash against it. It is found beside
   the script's real path, so a symlink to the script finds it, and no command but `ant lock` writes
@@ -275,37 +280,55 @@ import "github.com/ant-src/yaml@1.2.0/schema.ant" Schema
 - These four are the only commands that write `ant.json` or a lock. Every other command fetches what
   a lock names when the store lacks it, and changes nothing.
 - `ant add` uses the project file of the current directory and creates `ant.json` there when there
-  is none. With no version it takes the highest release the source lists, or the highest prerelease
-  when there is no release. The name is the last segment of the path; when that is taken or is not a
-  name, the command asks for `name:`.
+  is none. With no version it takes the highest release among the repository's tags, or the highest
+  prerelease when there is no release. The name is the last segment of the path; when that is taken
+  or is not a name, the command asks for `name:`.
 - `ant update` never changes line. `ant add path@2.0.0` does.
 - Each prints the lines of the lock it added, removed or changed.
 - Status is 0 on success, 1 when a package cannot be fetched or is refused, and 2 for wrong usage.
 
 ## Fetching
 
-A package is fetched with Go's module proxy protocol, three requests on static files:
+A package is fetched from its repository with the `git` command. It is the same from every git
+server: a forge, a company's own, or a plain one with no web pages. Ant runs `git` as Go does when
+Go has no proxy:
 
-| Request                         | Gives                                           |
-| ------------------------------- | ----------------------------------------------- |
-| `$proxy/$path/@v/list`          | The versions, one per line                      |
-| `$proxy/$path/@v/$version.info` | The version and the time of its commit, as JSON |
-| `$proxy/$path/@v/$version.zip`  | The file tree                                   |
+| Command                                              | Gives         |
+| ---------------------------------------------------- | ------------- |
+| `git ls-remote --tags https://$path`                 | The tags      |
+| `git fetch --depth=1` of one tag, then `git archive` | The file tree |
 
-- `ANT_PROXY` is a comma-separated list of proxies, tried in order. Its default is
-  `https://proxy.golang.org`.
-- On the wire a version is `v1.2.0`, and from major version 2 up `v2.0.1+incompatible`, Go's name
-  for such a tag in a repository without a `go.mod`. Ant translates; nobody writes or sees it.
-- Measured on 2026-12-02 with a public repository that holds no Go code: Google's proxy serves its
-  list, info and zip, sends cross-origin headers on all three, and the checksum log holds its hash.
-- What the proxy imposes: one package per repository, at its root; Go's limits on a module zip (no
-  symlinks, no two names that differ only in case, 500 MiB); a directory named `vendor` is left out.
-- What using Google's proxy means: it never removes a version, which is also what stops a moved tag;
-  the first request for a package makes a permanent public record of it; it sees every path asked
-  for; it keeps a zip for good only when the repository has a license it recognizes, so a package
-  should carry a `LICENSE`; and no policy says this use is allowed or not.
-- A private repository cannot be fetched this way, and its path should not be sent. Fetching from
-  the forge directly is phase 2 (Phases, below).
+- **The address** is `https://` and the path: `git.example.org/yaml` is fetched from
+  `https://git.example.org/yaml`. When the server does not know that address, Ant tries it with
+  `.git` at the end.
+- **Credentials are git's.** Ant asks for none and keeps none. A private repository is fetched with
+  what `git` on the machine already uses: a credential helper, a `.netrc`, or SSH in place of HTTPS
+  through `url.<base>.insteadOf`. Prompts are off, so a refusal is an error and not a question.
+- **Nothing is checked out.** The tag is fetched into an empty repository with no working tree, its
+  files are read from `git archive`, and the repository is deleted. Submodules are not fetched.
+- **`git` has to be installed** where a package is fetched, and is not needed to run from the store.
+  Without it, a fetch is an error whose message names `git`.
+- **Tags.** A tag `v1.2.0` is the version `1.2.0`, and a tag that is not a version is ignored. The
+  list is read only by what asks for the newest release: `ant add` with no version, `ant update` and
+  `@latest`. Everything else asks for a tag it already knows.
+- **The tree.** The package is the tree of the tag as `git archive` gives it, without what the
+  repository marks `export-ignore`. Go's rules for the files of a module apply, through Go's own
+  library: a symlink is left out, and so are the directories under one named `vendor`; two names
+  that differ only in case are refused, and so is a tree over 500 MiB. The rules are Go's so that
+  the hash is Go's (Integrity).
+
+What fetching directly means:
+
+- Nobody stands between a project and its packages. No service but the repository's own server sees
+  which paths a machine asks for, and a fetch makes no public record.
+- The owner of a repository can move a tag, delete it, or delete the repository. The lock catches a
+  moved tag (Integrity). A deleted one cannot be fetched by a machine whose store lacks it.
+- A server that is down stops a first fetch. On 2026-12-04 Codeberg answered 503 to `git` for at
+  least ten minutes, while its pages loaded.
+- Every machine that fetches needs `git`, also a container image that otherwise holds only `ant`.
+- A browser cannot fetch a package.
+
+A proxy answers the last four. It is left for later, and nothing here stands in its way (Later).
 
 ## The store
 
@@ -319,9 +342,10 @@ github.com/ant-src/yaml@1.2.0-5ead7b3c…/
   schema.ant
 ```
 
-- **Entry.** A zip is unpacked into a temporary directory of the store, its tree is hashed and
-  compared (Integrity), its files are made read-only, and the directory is renamed into place. A
-  directory that is there was verified.
+- **Entry.** An archive is unpacked into a temporary directory of the store, its tree is hashed, and
+  the hash is compared with the lock when a lock names the version (Integrity). Then its files are
+  made read-only and the directory is renamed into place. A directory that is there is whole and
+  holds what its name says.
 - **Read in place.** The loader reads a package from the store. A project has no directory of
   packages, no links and no copies.
 - **By hash.** The same version with other content would be another directory, so one cannot stand
@@ -334,20 +358,31 @@ github.com/ant-src/yaml@1.2.0-5ead7b3c…/
 
 The hash of a package is Go's `h1:` hash: SHA-256 over the sorted list of each file's SHA-256 and
 name. It is a hash of the tree, not of an archive, whose bytes a forge may change, as GitHub did in
-January 2023. It is computed as Go computes it for the module zip, so it equals the value in the
-checksum log.
+January 2023.
 
-A tree that changed under an existing version is caught in three places:
+It is computed as Go computes it for a module, with each name behind the prefix Go gives it:
+`github.com/ant-src/yaml@v1.2.0/`, and from major version 2 `…@v2.0.1+incompatible/`, Go's name for
+such a tag in a repository without a `go.mod`. Nobody writes or sees the prefix. It makes the hash
+in a lock the one that a Go proxy serves and Go's checksum log holds for the same tag, so both can
+be added later with no lock changed. Measured on 2026-12-04 with one tag on GitHub, one on GitLab
+and one on Codeberg: the tree that `git` fetches has the hash that `sum.golang.org` holds for the
+tag.
+
+A tree that changed under an existing version is caught in two places:
 
 1. **The project.** The lock line does not match, and the package is refused.
 2. **The machine.** The store directory is named by the hash.
-3. **Everyone.** `sum.golang.org` holds the first hash recorded for that version. Ant asks it
-   whenever a hash is first written to a lock, and when a script without a lock fetches a package.
-   `ANT_SUMDB=off` turns it off, for a proxy that serves packages the log does not know.
 
-The log proves that everyone gets the same bytes, not that the bytes are good: a malicious version
-that reaches it stays there. Its client is subtle, and Go's had two security fixes in 2026, so Ant
-uses Go's library for it (`golang.org/x/mod/sumdb`, v0.40.0 or later).
+Nothing catches it the first time a version is fetched. `ant add`, `ant update` and a script with no
+lock record what the server serves at that moment, so two people who add the same version on
+different days get the same tree only if the tag did not move in between. A machine that meets both
+trees has two directories for the version in its store, and there a script with no lock is refused
+until `ant lock` writes one.
+
+A public log of the first hash seen for every version closes that gap, and Go's checksum log is one.
+The first version does not ask it: a question about a version it has not seen makes the log fetch
+the package and record it for good, which is the public record that fetching directly avoids. It
+comes with a proxy (Later).
 
 ## Running a package
 
@@ -454,16 +489,12 @@ module.
 
 ## Phases
 
-1. **Core.** The import forms, `ant.json`, selection, `ant.lock`, the four commands, fetching from a
-   proxy with the checksum log, the store, script pins and script locks.
-2. **Reach.** Fetching from the forge directly, which also covers private repositories;
-   `ant run path@version` and `bin`; `ant vendor`, which writes the selected packages as a tree in
-   the project, for an embedding host and the wasm build; overrides.
-3. **After.** `ant install`, a waiting period for new releases, retractions, a proxy of Ant's own.
-
-Direct fetching needs no git client on the three forges measured (GitHub, GitLab, Codeberg): the
-tags are one request to the git endpoint and a tag's tree is one archive request, both without a
-login. Those archives send no cross-origin headers, so a browser needs a proxy either way.
+1. **Core.** The import forms, `ant.json`, selection, `ant.lock`, the four commands, fetching with
+   `git`, the store, script pins and script locks.
+2. **Reach.** `ant run path@version` and `bin`; `ant vendor`, which writes the selected packages as
+   a tree in the project, for an embedding host and the wasm build; overrides.
+3. **After.** A proxy and the checksum log, `ant install`, a waiting period for new releases,
+   retractions.
 
 Until `ant vendor`, a program with dependencies cannot be loaded through an `fs.FS`, so the
 playground and the online editor run without packages.
@@ -493,14 +524,20 @@ lock. The mechanism is part of phase 1, and each package comes when its own prop
 
 Sizes are estimates, except where measured.
 
-- A new dependency of the `ant` command, `golang.org/x/mod`, for versions, path encoding, the zip
-  rules, the tree hash and the checksum log's client. The module has only `golang.org/x/text` today.
+- A new dependency of the `ant` command, `golang.org/x/mod`, for versions, the rules for a package's
+  files and the tree hash. The module has only `golang.org/x/text` today.
+- `git` is a second program, run on what a server sends, and it has to be installed wherever a
+  package is fetched. Measured on small repositories: 1.4 to 2.0 s for a version (tags, fetch,
+  archive).
+- A tree fetched with `git` passes through the git settings of that machine. Ant fixes the
+  line-ending settings as Go does. A filter that a repository asks for and the machine has, such as
+  LFS, is not measured.
 - Selection is small when copied in its plain form; Go's own, with parallel loading and downgrades,
   is about 820 lines.
 - The lock is a line format with one reader and one writer.
-- Selection downloads the whole zip of every version it reaches, selected or not, since a package's
-  requirements are in its `ant.json` and the protocol has no request for one file. Packages are
-  source, so this is small, and it happens only in the four commands that select.
+- Selection downloads the whole archive of every version it reaches, selected or not, since a
+  package's requirements are in its `ant.json`. Packages are source, so this is small, and it
+  happens only in the four commands that select.
 - At run time a program with a project file reads `ant.json`, `ant.lock`, and the `ant.json` of each
   package it loads, with no network when the store has them. A program without one looks for
   `ant.json` in the directories above it.
@@ -554,9 +591,24 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
   a fork under another path replaces a direct dependency, since names are local, but not an indirect
   one.
 - **A waiting period.** `ant add`, `ant update` and `@latest` are the only places that ask for the
-  newest release, so a rule such as "not younger than three days" would live there. The proxy's time
-  is the commit's, which its author sets, so the rule needs a source for when a version was first
-  seen.
+  newest release, so a rule such as "not younger than three days" would live there. A commit's time
+  is set by its author, so the rule needs a source for when a version was first seen, which a proxy
+  or a log would be.
+- **A proxy and the checksum log.** Go's module proxy protocol serves a package as static files: the
+  list of its versions and a zip of each. Since the hash here is Go's, a proxy that speaks it is one
+  more setting and no lock changes.
+  - What it brings: a version stays after its tag or its repository is gone, a fetch works while the
+    server is down, no machine needs `git`, and a browser can fetch. The checksum log catches a tag
+    that moved before anyone locked it. It proves that everyone gets the same bytes, not that the
+    bytes are good: a malicious version that reaches a proxy stays there.
+  - A proxy of Ant's own is the direction. It has to be hosted.
+  - Google's proxy is the other way. Measured on 2026-12-02 with a public repository that holds no
+    Go code: it serves the list and the zip with cross-origin headers, and the log holds the hash.
+    What it brings with it: the first request for a package makes a permanent public record of it;
+    it sees every path asked for; it keeps a zip for good only when the repository has a license it
+    recognizes; and no policy says this use is allowed or not.
+  - The log's client is subtle, and Go's had two security fixes in 2026, so Ant would use Go's
+    library for it (`golang.org/x/mod/sumdb`).
 - **Retractions.** A warning when a locked version was withdrawn; it never changes a locked program.
 - **A language version** in `ant.json`, when a release changes what existing source means.
 - **What a package can reach.** A lock line could end with the effectful namespaces the package's
@@ -591,8 +643,19 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 - **The script's requirements in a comment block,** as PEP 723, with `ant add --script`. Imports
   would read the same in a script and a project. But it says twice what the import says once, and
   gives a comment a meaning.
-- **A commit in each lock line.** It would let a direct fetch ask the forge for the exact commit
-  after a tag moved. The hash already catches the move, and the proxy keeps the original.
+- **Google's proxy from the first version** (an earlier draft). Versions that cannot be withdrawn
+  and the checksum log, from the first day, with nothing to host. But the first fetch of a package
+  by anyone makes a permanent public record of it, and no policy says the use is allowed. Left for
+  later (Later).
+- **HTTPS requests of Ant's own for the large forges,** with `git` for the rest (an earlier draft).
+  A public package on `github.com`, `gitlab.com` or `codeberg.org` would need no `git`: its tags are
+  one request to the git endpoint and its tree is the forge's archive of the tag, about 0.5 s
+  against 1.4 to 2.0 s. Measured on the three: the archive gives the same hash as `git`. But it is a
+  second way to fetch, with an address per forge that the forge can change. A proxy later does the
+  same for every host.
+- **A commit in each lock line.** It would let a fetch ask for the exact commit after a tag was
+  moved or deleted. The hash already catches the move, and nothing says a server keeps a commit that
+  no branch or tag names.
 - **A store addressed per file, with links into each project,** as pnpm. It saves disk across
   thousands of JavaScript packages and exists for Node's resolution; here it would add only the
   failure modes.
@@ -628,36 +691,38 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 
 ## Open questions
 
-1. **Google's proxy as the default.** It works and nothing forbids it, but nothing allows it either,
-   and the records are permanent. Leaning: use it, keep `ANT_PROXY`, and add direct fetching in
-   phase 2 so that Ant never depends on it alone.
-2. **Paths that differ only in case.** `github.com/Ant-Src/yaml` and `github.com/ant-src/yaml` are
+1. **Paths that differ only in case.** `github.com/Ant-Src/yaml` and `github.com/ant-src/yaml` are
    one repository on GitHub and two packages here. Requiring lower case would settle it if every
    forge matches paths without regard to case, which is not verified for GitLab and Codeberg.
-3. **A repository that also has a `go.mod`.** Go's rules then apply to it on the proxy, and from
-   major version 2 they want `/v2` in the module path. Not measured.
-4. **A package written for a host.** Its source names what a host's declaration file declares. Where
+2. **A repository that also has a `go.mod`.** Fetched directly, the file changes nothing. On a Go
+   proxy Go's rules apply to the repository, and from major version 2 they want `/v2` in the module
+   path. Not measured; it matters when a proxy comes.
+3. **A package written for a host.** Its source names what a host's declaration file declares. Where
    does that file live in a package? The same question holds for a host's own built-in packages: the
    `ant` command has no declarations to check their callers with.
-5. **The REPL.** Does it read names through the project file of the current directory?
-6. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to 8.7
+4. **The REPL.** Does it read names through the project file of the current directory?
+5. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to 8.7
    MiB to a binary of 11.5. Leaning: each package's proposal states its size and its Go library, and
    this proposal sets no limit.
-7. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
+6. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
    `import "sqlite"` and take what the binary has, since nothing is fetched? Leaning: pin. One rule
    for every package, and the version says which API the script was written for.
-8. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
+7. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
    programs on it. Leaning: a version from 1 on leaves only with a major release of Ant.
-9. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant over
+8. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant over
    a few Go functions. Leaning: not now; declarations and Go only, as the prelude.
 
 ## Sources
 
-Measured on 2026-12-02: the proxy, checksum log and forge requests in Fetching and Phases. Measured
-on 2026-12-03: the sizes, start-up times and module counts of Costs, and that Go 1.27.1 builds
-`encoding/json` on `encoding/json/v2`. Everything else is from the pages below.
+Measured on 2026-12-02: the proxy and checksum log in Later. Measured on 2026-12-03: the sizes,
+start-up times and module counts of Costs, and that Go 1.27.1 builds `encoding/json` on
+`encoding/json/v2`. Measured on 2026-12-04: the hashes in Integrity, the times in Costs and
+Alternatives, and Codeberg's answer in Fetching. The commands Go runs are read from
+`cmd/go/internal/modfetch/codehost/git.go` of Go 1.27.1. Everything else is from the pages below.
 
 - Go modules, the proxy protocol and the checksum database: <https://go.dev/ref/mod>
+- The proxy and the log as Go's default: <https://go.dev/doc/go1.13>
+- Go on HTTPS, credentials and SSH for `git`: <https://go.dev/doc/faq#git_https>
 - Google's proxy, what it keeps and logs: <https://proxy.golang.org/>
 - `+incompatible` in hindsight: <https://github.com/golang/go/issues/34217>
 - The sumdb client fix: <https://pkg.go.dev/vuln/GO-2026-6179>
