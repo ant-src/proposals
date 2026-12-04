@@ -155,6 +155,10 @@ package: `ant add` refuses it. `{}` is a complete `ant.json`.
 - A name starts with a letter and holds letters, digits, `_` and `-`. It has no `.`, `/` or `@`, so
   the first segment of a repository path is never a name.
 - A name appears once across `dependencies` and `devDependencies`, and so does a path with a line.
+- A path is used as it is written, and letter case counts: `github.com/Ant-Src/yaml` and
+  `github.com/ant-src/yaml` are two paths. GitHub, GitLab and Codeberg serve one repository under
+  both (measured on 2026-12-04), and a plain git server follows its file system. A program may not
+  hold both (Versions and selection).
 - An unknown field is an error in the `ant.json` of the project at hand and is ignored in a
   dependency's, so a later field such as `scripts` does not break an older `ant`.
 - The package's own version is not in the file. A tag says it, and a file that also said it could
@@ -222,6 +226,9 @@ selected   yaml 1.4.0, httpx 0.4.1
   lock is written again the same, unless a tag was moved in between (Integrity).
 - Two lines of one package are two packages. A value of `Yaml.Node` from line `2` is not a
   `Yaml1.Node`.
+- Two paths that differ only in letter case are refused in one program, with an error that names
+  both, as Go refuses two such import paths in one build. Otherwise one repository could enter a
+  program twice, as two sets of types.
 - To raise a dependency of a dependency, for a fix, add it to the project's own `dependencies`.
 
 ## `ant.lock`
@@ -350,6 +357,9 @@ github.com/ant-src/yaml@1.2.0-5ead7b3c…/
   packages, no links and no copies.
 - **By hash.** The same version with other content would be another directory, so one cannot stand
   in for the other.
+- **Letter case.** In a directory name an upper-case letter of a path is written as `!` and the
+  lower-case letter, as in Go's module cache: `github.com/!ant-!src/yaml@…`. Two spellings of a path
+  stay apart on a disk that does not tell case apart.
 - **Read-only files.** An editor that opens a dependency cannot change it for every project.
   Directories stay writable, so the store is deleted with `rm -rf`, and deleting it is always safe.
 - Nothing is removed from the store by itself in phase 1.
@@ -653,6 +663,9 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
   against 1.4 to 2.0 s. Measured on the three: the archive gives the same hash as `git`. But it is a
   second way to fetch, with an address per forge that the forge can change. A proxy later does the
   same for every host.
+- **Lower case only in a path.** Two spellings of one repository could then not exist. But a git
+  server on a disk that tells case apart may hold a repository that a lower-case path does not
+  reach.
 - **A commit in each lock line.** It would let a fetch ask for the exact commit after a tag was
   moved or deleted. The hash already catches the move, and nothing says a server keeps a commit that
   no branch or tag names.
@@ -691,25 +704,22 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 
 ## Open questions
 
-1. **Paths that differ only in case.** `github.com/Ant-Src/yaml` and `github.com/ant-src/yaml` are
-   one repository on GitHub and two packages here. Requiring lower case would settle it if every
-   forge matches paths without regard to case, which is not verified for GitLab and Codeberg.
-2. **A repository that also has a `go.mod`.** Fetched directly, the file changes nothing. On a Go
+1. **A repository that also has a `go.mod`.** Fetched directly, the file changes nothing. On a Go
    proxy Go's rules apply to the repository, and from major version 2 they want `/v2` in the module
    path. Not measured; it matters when a proxy comes.
-3. **A package written for a host.** Its source names what a host's declaration file declares. Where
+2. **A package written for a host.** Its source names what a host's declaration file declares. Where
    does that file live in a package? The same question holds for a host's own built-in packages: the
    `ant` command has no declarations to check their callers with.
-4. **The REPL.** Does it read names through the project file of the current directory?
-5. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to 8.7
+3. **The REPL.** Does it read names through the project file of the current directory?
+4. **Which packages are built in, and how much may they add.** Three database clients add 4.8 to 8.7
    MiB to a binary of 11.5. Leaning: each package's proposal states its size and its Go library, and
    this proposal sets no limit.
-6. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
+5. **A script and a built-in package.** Must a script write `import "sqlite@1"`, or may it write
    `import "sqlite"` and take what the binary has, since nothing is fetched? Leaning: pin. One rule
    for every package, and the version says which API the script was written for.
-7. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
+6. **Dropping a version.** A version of a built-in package that leaves the binary breaks the
    programs on it. Leaning: a version from 1 on leaves only with a major release of Ant.
-8. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant over
+7. **An Ant part in a built-in package.** Some of a package's API may be easier to write in Ant over
    a few Go functions. Leaning: not now; declarations and Go only, as the prelude.
 
 ## Sources
@@ -717,8 +727,9 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 Measured on 2026-12-02: the proxy and checksum log in Later. Measured on 2026-12-03: the sizes,
 start-up times and module counts of Costs, and that Go 1.27.1 builds `encoding/json` on
 `encoding/json/v2`. Measured on 2026-12-04: the hashes in Integrity, the times in Costs and
-Alternatives, and Codeberg's answer in Fetching. The commands Go runs are read from
-`cmd/go/internal/modfetch/codehost/git.go` of Go 1.27.1. Everything else is from the pages below.
+Alternatives, Codeberg's answer in Fetching, and how the three forges answer a path in another case.
+The commands Go runs are read from `cmd/go/internal/modfetch/codehost/git.go` of Go 1.27.1.
+Everything else is from the pages below.
 
 - Go modules, the proxy protocol and the checksum database: <https://go.dev/ref/mod>
 - The proxy and the log as Go's default: <https://go.dev/doc/go1.13>
