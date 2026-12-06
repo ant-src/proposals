@@ -1,6 +1,6 @@
 # Proposal: internal files of a package
 
-2026-12-05 · draft
+2026-12-06 · accepted
 
 ## Summary
 
@@ -66,55 +66,70 @@ be compatible", so whatever a file exports is a promise for the whole line. With
 ## The design
 
 - **Internal file.** A file of a package is internal when a directory on its path from the package
-  root is named `internal`, in that letter case: `internal/scan.ant` and `json/internal/num.ant`
-  are, `internals/x.ant` and `Internal/x.ant` are not. A file named `internal.ant` is not.
+  root is named `internal`, in any letter case: `internal/scan.ant`, `json/internal/num.ant` and
+  `Internal/x.ant` are, `internals/x.ant` is not. A file named `internal.ant` is not. Letter case
+  does not count because a file system that ignores it opens `internal/scan.ant` for
+  `toml/Internal/scan.ant`, and the rule would then hold on Linux and not on macOS or Windows.
 - **Who imports it.** A file of the same package, by a relative path, as today. That includes its
-  test files, which also reach its private names (section 10, Tests).
+  test files, which also reach its private names (section 10, Tests). The same package is the same
+  tree, as section 10, Tests, counts it: another line of the same path is another package.
 - **Who does not.** A file of another package or of a program, by a name (`toml/internal/scan.ant`)
   or by a pin (`github.com/ant-src/toml@0.1.0/internal/scan.ant`). The import is a load error with
   the code `import`, and its message names the file and the package. The same holds for a dependency
   that reaches into another package's internal file. A relative path cannot reach one, since it may
   not leave its package.
-- **`main`.** An `ant.json` whose `main` names an internal file is malformed (`packages.md` section
-  1), since `import "toml"` would then reach it from outside. A file in `bin` may be internal: a
-  command is run, not imported.
+- **`main`.** A `main` that names an internal file is an error in `ant.json`, since `import "toml"`
+  would then reach it from outside. It is a rule of the form of `main` (`packages.md` section 1), so
+  it holds for the project at hand as well as for a dependency, and the author meets it before a
+  release. A file in `bin` may be internal: a command is run, not imported.
 - **Types and values that leave.** An exported function of a public file may take or return a type
   of an internal file. The user holds such a value and cannot name its type, as section 10 already
   allows for a private type of the module. An interface is different: an importer must be able to
   name an interface it is asked to satisfy. So an export of a public file that names an interface of
-  an internal file is a compile error, the one section 10 gives for a private interface.
-- **A program's own files** are no package, and nothing imports them from outside. A directory named
-  `internal` there means nothing. The rule applies wherever a tree is a package: in the store, as
-  the root under `ant run path@version`, and in a directory that `overrides` names
-  (`packages-2.md`).
+  an internal file of its package is the compile error that section 10 gives for a private
+  interface, with the code `not-exported`. An exported alias does not help,
+  `export type Shape = Scan.Shape`, since an alias stands for what it names and the check looks
+  through it, as it does for a private interface today. An interface that belongs to the API is
+  declared in a public file, which the internal files import: in a file of its own when the main
+  file imports them, so that the imports make no cycle.
+- **The project at hand.** A program's own files are imported by nothing outside, so the import rule
+  has nothing to stop there. The interface rule does hold in them, with the directory of the project
+  file as the root: the package's repository is the project its author checks and tests, and
+  `ant check` there has to report what a user would meet. A script with no project file has no root,
+  and a directory named `internal` means nothing in it.
+- **Running one.** The rule is about imports. A root is not imported, so `ant run` of an internal
+  file of a package runs it, as a command in `bin` is run.
 
 ## Tools
 
-- The language server leaves internal files out when it completes a path after a name, and its
-  diagnostic for an import of one is the load error above.
-- `ant doc yaml/internal/x.ant` still shows the file. `ant doc` reads files, not imports, and a
-  maintainer reads internal docs too.
-- `ant check` and `ant test` on the package itself see nothing new: every import there is relative.
+- The language server leaves the internal files of another package out when it completes a path
+  after a name, and its diagnostic for an import of one is the load error above.
+- `ant check` and `ant test` on the package itself see nothing new in its imports, which are all
+  relative. They report the interface rule.
 
 ## Spec changes
 
-- `ant-lang.md` section 10, Packages: a bullet "Internal files" after Containment, with the rule and
-  the interface case.
-- `check.md` section 3: the `import` row adds "an internal file of another package".
-- `packages.md` section 1: `main` names no internal file, in the rules for a dependency's
-  `ant.json`.
+- `ant-lang.md` section 10, Packages: a bullet "Internal files" after Containment, with the rule,
+  the project at hand, and the interface case. Section 10, Modules: the interface rule names an
+  interface of an internal file beside a private one.
+- `check.md` section 3: the `import` row adds "an internal file of another package", and the
+  `not-exported` row an interface of an internal file.
+- `packages.md` section 1: `main` names no internal file, in the rules for the form of a file.
 - The packages guide: "Every library is public" becomes "Every library outside `internal/` is
   public".
 
 ## Costs
 
-- The loader already knows, for each import through a name or a pin, the package it resolves into
-  and the importing file's package. The check is a path test where it resolves the file, about 20
-  lines with its message.
-- One rule in the `ant.json` check for `main`, and a filter in the server's path completion.
+- The loader knows, for each module, its package and its path from the package root, and for each
+  import the importing module's package. The check is a path test beside the one for a test file of
+  another package, about 20 lines with its message. It marks a file of the project at hand from the
+  directory of the project file, which the loader already finds.
+- The checker's set of interfaces that an export may not name gains the exported interfaces of the
+  internal files of the module's package, for a module that is not internal itself.
+- One rule in the form of `main`, and a filter in the server's path completion.
 - Corpus cases in `tests/packages`: an import of an internal file by name, by pin, from a
-  dependency, and from the package's own test file. Also `main` in `internal/`, an interface that
-  leaves, and `internals/` as a negative case.
+  dependency, and from the package's own files. Also `Internal/` in another letter case, `main` in
+  `internal/`, an interface that leaves, and `internals/` as a negative case.
 
 ## Alternatives
 
@@ -136,10 +151,16 @@ be compatible", so whatever a file exports is a promise for the whole line. With
   repository, so the whole package is the natural scope. It can be narrowed later without breaking
   anyone.
 
-## Open questions
+## Settled in review
 
-1. **Declaration files.** Does a `.d.ant` for a package (Later, in `packages.md`) mark its internal
-   declarations, or leave them out? Leaning: leave them out, since nothing outside may import them.
-2. **The REPL in the store.** The REPL started in a directory of a package in the store reads names
-   as a file of that package. Should it import that package's internal files? Leaning: yes, as a
-   file of the package would.
+1. **Letter case.** `internal` counts in any letter case, since a file system that ignores case
+   would otherwise let `toml/Internal/scan.ant` through.
+2. **Aliases.** An exported alias of an internal interface is the same error as the interface
+   itself. The fix is to declare the interface in a public file.
+3. **`main` in `internal/`.** A rule of the form of `main`, so the project at hand meets it.
+4. **Declaration files.** A `.d.ant` for a package is Later in `packages.md`; whether it lists
+   internal declarations is decided there. Leaning: leave them out.
+5. **The REPL** imports by name as a file of a program does, so an internal file of a package is an
+   error there too.
+6. **`ant run path@version` and overrides** are in `packages-2.md`, not yet in the spec. When they
+   land, a tree they read is a package and the rule holds in it.
