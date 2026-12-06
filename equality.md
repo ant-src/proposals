@@ -1,6 +1,29 @@
 # Proposal: an expected type for `==`
 
-2026-12-05 · draft
+2026-12-05 · declined 2026-12-06
+
+## Decision
+
+Declined on 2026-12-06. Review found two flaws in the design:
+
+1. **It breaks code that checks today.** A call through a receiver is a generic call, so rule 2
+   checks it strictly against the other side. `m.get("a") == 1` checks today (`int | null` against
+   `int`), but `let x: int = m.get("a")` does not, and rule 2 turns the first into the second. The
+   same goes for `first`, `last`, `find` and `pop`. About 74 such comparisons were in `ant/tests`,
+   `ant/docs` and `toml`.
+2. **It misses its own motivating case.** `Toml.decode(text, type(Strict)) == Result.ok(…)` has a
+   generic call on both sides, so rule 3 types each side alone, as today. Two of the three
+   workarounds in `toml_test.ant` have this shape.
+
+Fixing both needs three rules: literals are checked against the other side, calls take it only as a
+hint, and the left side goes first when both need context. Then `decode(…) == Result.ok(…)` checks
+while `Result.ok(…) == decode(…)` does not. An `==` that depends on operand order is too much spec
+to save one `let want` line in a few tests.
+
+A version for literals only would avoid both flaws, but it fixes one of the three TOML workarounds,
+and `xs.isEmpty()` already covers `xs == []`. What remains is comparing a map or array literal with
+a union-valued collection, such as `Map{ "a": 1 }` with a `Map[string, int | string]`, and an
+annotated `let` handles that.
 
 ## Summary
 
