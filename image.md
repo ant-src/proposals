@@ -14,7 +14,7 @@ ant add ant/image
 ```
 
 ```ant
-import "image" { Image }
+import "ant/image" { Image }
 
 let photo = try Image.decode(try File.readBytes("photo.jpg"))
 let small = photo.resize(320, photo.height * 320 / photo.width)
@@ -116,11 +116,11 @@ large to write in Ant, and not wanted by every program.
 ## The package
 
 The path is `ant/image`, as `packages-2.md` names built-in packages: `ant/` and one word. A project
-adds it with `ant add ant/image`, which names the entry `image` and writes the highest version the
-binary has:
+adds it with `ant add ant/image`, which names the entry by its path, `ant/image`, and writes the
+highest version the binary has:
 
 ```json
-{ "dependencies": { "image": "ant/image@0" } }
+{ "dependencies": { "ant/image": "ant/image@0" } }
 ```
 
 and the lock gets the line
@@ -129,7 +129,7 @@ and the lock gets the line
 ant/image 0 builtin
 ```
 
-The code imports it by that name, `import "image" { Image }`, as any package.
+The code imports it by that name, `import "ant/image" { Image }`, as any package.
 
 A script with no project pins it in the import: `import "ant/image@0" { Image }`. Nothing is
 fetched, and a program that only uses built-in packages needs no network.
@@ -248,7 +248,7 @@ A terminal preview of an image, as `walk` draws one. Each character cell shows t
 the color of the lower one, on a background in the color of the upper one.
 
 ```ant
-import "image" { Image }
+import "ant/image" { Image }
 
 func preview(path: string, columns: int): Result[void, Error] {
   let img = try Image.decode(try File.readBytes(path))
@@ -270,7 +270,7 @@ func preview(path: string, columns: int): Result[void, Error] {
 Bytes from outside the program, checked by their header before they are decoded:
 
 ```ant
-import "image" { Image }
+import "ant/image" { Image }
 
 func load(bytes: Bytes): Result[Image, Error] {
   let info = try Image.info(bytes)
@@ -284,7 +284,7 @@ func load(bytes: Bytes): Result[Image, Error] {
 A photo in a white frame, with a logo in its corner:
 
 ```ant
-import "image" { Image, Color }
+import "ant/image" { Image, Color }
 
 let photo = try Image.decode(try File.readBytes("photo.jpg"))
 let logo = try Image.decode(try File.readBytes("logo.png"))
@@ -297,7 +297,7 @@ try File.writeBytes("framed.jpg", try framed.toJpeg(quality: 90))
 Pixels by index, for what the package does not do:
 
 ```ant
-import "image" { Image }
+import "ant/image" { Image }
 
 // gray turns img to shades of gray in place, by the weights of ITU-R BT.601.
 func gray(img: Image): void {
@@ -314,8 +314,9 @@ func gray(img: Image): void {
 ```
 
 Each example checks and runs with `ant` master against a module written in Ant with the same
-declarations. The module stands in for the package, so it shows that the signatures are what Ant
-code can call. It does not show what the package does.
+declarations, imported as `"image"`: `ant` master takes no name with a `/` yet. The module stands
+in for the package, so it shows that the signatures are what Ant code can call. It does not show
+what the package does.
 
 ## The mechanism
 
@@ -325,6 +326,9 @@ one package. In short:
 - A path of `ant/` and one word names a built-in package, and every other path whose first segment
   has no dot is reserved. `ant add ant/image`, `ant.json` and a pinned import accept one, and the
   lock line has `builtin` in place of a hash.
+- `ant add` names the entry by the path, and a name of `ant/` and one word stands only for that
+  built-in package, so a project imports `"ant/image"` and a script `"ant/image@0"`. The name `ant`
+  alone is reserved.
 - The `ant` command holds the package's declaration file and its Go functions. Loading an import of
   it binds the module from them and reads no file.
 - `ant.Package` and `ant.WithPackage` let a Go host add a built-in package as it adds a namespace
@@ -488,8 +492,8 @@ Each has the answer that this text assumes.
    `@0` for the first release with the package.
 3. **WebP now.** It is 0.13 MiB, decoding only. Assumed: later, so that the first release has Go's
    standard library alone.
-4. **The name of the record.** `import "image" Img` gives `Img.Image`, as Go has `image.Image`. The
-   examples import `{ Image }`, which reads better. Assumed: `Image`.
+4. **The name of the record.** `import "ant/image" Img` gives `Img.Image`, as Go has
+   `image.Image`. The examples import `{ Image }`, which reads better. Assumed: `Image`.
 
 ## Sources
 

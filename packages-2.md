@@ -12,7 +12,7 @@ packages, designed here and built with the first of them (`image.md`), and what 
 Overrides are a proposal of their own (`overrides.md`).
 
 - **Built-in packages** are Go code compiled into `ant`, imported by name at a major version, as
-  `import "sqlite" Sqlite` with `"sqlite": "ant/sqlite@1"` in `ant.json`.
+  `import "ant/sqlite" Sqlite` with `"ant/sqlite": "ant/sqlite@1"` in `ant.json`.
 - **Later** lists what phase 3 and after may bring: a proxy of Ant's own, `ant install`, a waiting
   period for new releases, retractions.
 
@@ -28,21 +28,28 @@ ant add ant/sqlite
 ```
 
 ```json
-{ "dependencies": { "sqlite": "ant/sqlite@1" } }
+{ "dependencies": { "ant/sqlite": "ant/sqlite@1" } }
 ```
 
 ```ant
-import "sqlite" Sqlite
+import "ant/sqlite" Sqlite
 ```
 
 - **Path.** `ant/` and one word: `ant/sqlite`, `ant/postgres`, `ant/mysql`. The first segment says
   where the package comes from, the `ant` binary, as `example.com/` says where a fetched one does,
   so `ant.json` does not read like a registry name. `ant` has no dot, so the path is never a
   repository. Every other path whose first segment has no dot is reserved and refused.
-- **Imported by name in a project,** as any package. `ant add ant/sqlite` names the entry `sqlite`,
-  the last segment, and the code says `import "sqlite" Sqlite`. So two majors can stand side by side
-  under two names, and `import "ant/sqlite"` in a project is no form of its own: it reads as the
-  file `sqlite` of a dependency named `ant`.
+- **Imported by name in a project,** as any package, and the name is the path. `ant add ant/sqlite`
+  names the entry `ant/sqlite`, where a fetched package is named by its last segment, and the code
+  says `import "ant/sqlite" Sqlite`. So the import shows where it is used that the package is built
+  in, `ant add` and `ant remove` take the same word, and a project and a script write the same
+  import but for the script's version.
+- **Names.** A name in `ant.json` is a name as `packages.md` section 1 has it, or `ant/` and one
+  word, which names only the built-in package of that path: `"ant/sqlite": "ant/postgres@1"` and
+  `"ant/sqlite": "example.com/sqlite@1.0.0"` are refused. `ant` alone names no dependency, so
+  `import "ant/sqlite"` never reads as the file `sqlite` of a dependency named `ant`, and no file
+  follows a name of `ant/` and one word. A built-in package may also take a plain name, as
+  `"sqlite1": "ant/sqlite@1"`, so two majors can stand side by side (Compatibility).
 - **One module.** The package is a declaration file (`ant-lang.md` section 10) and a Go function for
   each `func` in it. The file's unqualified names are the module's exports. `ant check` and the
   editors read it from the binary, as they read `prelude.d.ant`. There is no other file to import,
@@ -80,7 +87,7 @@ A changed API is the next version, `ant/sqlite@2`, and the binary carries both, 
 when it chooses, and until then can hold both, each under its own name:
 
 ```json
-{ "dependencies": { "sqlite": "ant/sqlite@2", "sqlite1": "ant/sqlite@1" } }
+{ "dependencies": { "ant/sqlite": "ant/sqlite@2", "sqlite1": "ant/sqlite@1" } }
 ```
 
 - A version from 1 on leaves the binary only with a major release of Ant.
@@ -133,6 +140,11 @@ With the first built-in package:
 - `packages.md`: built-in packages under `ant/`, the other paths with no dot reserved, a lock line
   that `ant vendor` copies nothing for, and `ant run ant/…` as an error that says a built-in package
   has no command.
+- `packages.md` section 1, names: a name of `ant/` and one word, for that built-in package only, and
+  `ant` reserved. A project with a dependency named `ant` today is refused after this change; one is
+  unlikely, and the message says to rename it. Section 9, `ant add`: a built-in package is named by
+  its path.
+- `ant-lang.md`, the forms of an import path: a name of `ant/` and one word, with no file after it.
 - `ant-lang.md` section 10, Declaration files: a declaration file as the source of a built-in
   package, whose unqualified names are the module's exports and not names of the prelude.
 - The Go API: `ant.Package` and `ant.WithPackage`, beside `ant.Namespace` and `ant.WithNamespace`.
@@ -253,11 +265,15 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
   nothing of where the package comes from. Node added `node:` to its own modules for the same
   reason: `fs` and `sqlite` were taken for npm packages. `ant:sqlite` was the other form, but a
   colon would be the only one in any import, where `/` keeps one grammar for paths.
-- **Importing by path in a project,** `import "ant/sqlite"`, as Go imports its standard library. The
-  import would say at the place of use that the package is built in. But a project would import in
-  two ways, two majors would need the version in the import, which a project leaves to `ant.json`,
-  and `ant/sqlite` would clash with the file `sqlite` of a dependency named `ant`. `ant.json`, the
-  lock and the editor's hover show where a package comes from.
+- **The last segment as the name,** `"sqlite": "ant/sqlite@1"` and `import "sqlite"` (an earlier
+  draft), as `ant add` names a fetched package. One rule for every name, and no name holds a `/`.
+  But the import would not say where it is used that the package is built in, `ant add ant/sqlite`
+  would be undone by `ant remove sqlite`, and a project and a script would write the import in two
+  ways, which every page of the documentation would have to show.
+- **Importing by path in a project,** `import "ant/sqlite"` with no entry in `ant.json`, as Go
+  imports its standard library. No `ant add`. But the project would not say which version it was
+  written for, and two majors would need the version in the import, which a project leaves to
+  `ant.json`. The name `ant/sqlite` gives the same import with an entry.
 - **A built-in package with no version,** a plain `import "sqlite"`, as `node:sqlite` and
   `bun:sqlite` are. Simplest. But a project could not say which API it was written for, and a
   changed API would change under every program at once, as Bun's SQL client did in 1.3.
