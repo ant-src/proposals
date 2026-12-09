@@ -326,6 +326,8 @@ one package. In short:
 - `ant.Package` and `ant.WithPackage` let a Go host add a built-in package as it adds a namespace
   with `ant.Namespace` and `ant.WithNamespace`. `ant` adds `image` that way. A host that embeds Ant
   has no `image` until it adds it.
+- `ant vendor` copies nothing for it, since its lock line has no tree, and a host that loads from an
+  `fs.FS` binds it as any host does: when it added it with `ant.WithPackage`.
 - The wasm build has none (Open questions).
 
 One point is new. A host's namespace cannot give a field a default or a parameter a record literal
@@ -336,7 +338,7 @@ as it fills the prelude's.
 ## Spec changes
 
 - `packages.md`: built-in packages, from `packages-2.md`. The paths without a dot, versions, the
-  lock line, script pins, and a host that does not have the package.
+  lock line and `ant vendor` skipping it, script pins, and a host that does not have the package.
 - `ant-lang.md` section 10, Packages: a fifth form of an import path, a built-in package pinned by a
   script, `image@0`. A name in the project file may stand for a built-in package. Declaration files:
   the declaration file of a built-in package, whose unqualified names are the module's exports and
