@@ -4,13 +4,13 @@
 
 ## Summary
 
-A built-in package `image` decodes PNG, JPEG and GIF, encodes them, and resizes, crops and draws. It
-is Go's `image`, `image/png`, `image/jpeg`, `image/gif` and `golang.org/x/image/draw`, compiled into
-`ant` and imported by name. An image is a plain record: a width, a height, and its pixels as
-`Bytes`, four bytes to a pixel, as the web's `ImageData` holds them.
+A built-in package `ant/image` decodes PNG, JPEG and GIF, encodes them, and resizes, crops and
+draws. It is Go's `image`, `image/png`, `image/jpeg`, `image/gif` and `golang.org/x/image/draw`,
+compiled into `ant` and imported by name. An image is a plain record: a width, a height, and its
+pixels as `Bytes`, four bytes to a pixel, as the web's `ImageData` holds them.
 
 ```sh
-ant add image
+ant add ant/image
 ```
 
 ```ant
@@ -111,25 +111,28 @@ large to write in Ant, and not wanted by every program.
 | Filters are types, defaulting to `CatmullRom{}`           | The checker sees a wrong name, and the default is the sharpest scaler Go has             |
 | Only what an Ant module could declare                     | The package can be rewritten in Ant, or wrapped, and no caller can tell                  |
 | PNG, JPEG and GIF, and no other format                    | Go's standard library has these three. WebP and the rest are later, measured (Costs)     |
-| `image@0` first                                           | The API can change with the first users, and `image@1` then keeps it                     |
+| `ant/image@0` first                                       | The API can change with the first users, and `ant/image@1` then keeps it                 |
 
 ## The package
 
-The path is `image`, one word, as `packages-2.md` reserves such paths for built-in packages. A
-project adds it with `ant add image`, which writes the highest version the binary has:
+The path is `ant/image`, as `packages-2.md` names built-in packages: `ant/` and one word. A project
+adds it with `ant add ant/image`, which names the entry `image` and writes the highest version the
+binary has:
 
 ```json
-{ "dependencies": { "image": "image@0" } }
+{ "dependencies": { "image": "ant/image@0" } }
 ```
 
 and the lock gets the line
 
 ```
-image 0 builtin
+ant/image 0 builtin
 ```
 
-A script with no project pins it in the import: `import "image@0" { Image }`. Nothing is fetched,
-and a program that only uses built-in packages needs no network.
+The code imports it by that name, `import "image" { Image }`, as any package.
+
+A script with no project pins it in the import: `import "ant/image@0" { Image }`. Nothing is
+fetched, and a program that only uses built-in packages needs no network.
 
 The package is one module, a declaration file inside `ant`, and a Go function for each `func` in it.
 `ant check`, `ant doc` and the editors read the file from the binary, as they read `prelude.d.ant`.
@@ -319,8 +322,9 @@ code can call. It does not show what the package does.
 `packages-2.md` (Built-in packages) designs it, and this proposal builds it as written there, for
 one package. In short:
 
-- A path whose first segment has no dot names a built-in package. `ant add image`, `ant.json` and a
-  pinned import accept one, and the lock line has `builtin` in place of a hash.
+- A path of `ant/` and one word names a built-in package, and every other path whose first segment
+  has no dot is reserved. `ant add ant/image`, `ant.json` and a pinned import accept one, and the
+  lock line has `builtin` in place of a hash.
 - The `ant` command holds the package's declaration file and its Go functions. Loading an import of
   it binds the module from them and reads no file.
 - `ant.Package` and `ant.WithPackage` let a Go host add a built-in package as it adds a namespace
@@ -337,12 +341,12 @@ as it fills the prelude's.
 
 ## Spec changes
 
-- `packages.md`: built-in packages, from `packages-2.md`. The paths without a dot, versions, the
-  lock line and `ant vendor` skipping it, script pins, and a host that does not have the package.
+- `packages.md`: built-in packages, from `packages-2.md`. The paths under `ant/`, versions, the lock
+  line and `ant vendor` skipping it, script pins, and a host that does not have the package.
 - `ant-lang.md` section 10, Packages: a fifth form of an import path, a built-in package pinned by a
-  script, `image@0`. A name in the project file may stand for a built-in package. Declaration files:
-  the declaration file of a built-in package, whose unqualified names are the module's exports and
-  not names of the prelude.
+  script, `ant/image@0`. A name in the project file may stand for a built-in package. Declaration
+  files: the declaration file of a built-in package, whose unqualified names are the module's
+  exports and not names of the prelude.
 - `image.md`, new: the package. The declaration as above, then the semantics, as `stdlib.md`
   describes a namespace. The README lists it.
 - `check.md`: `missing-module` for a built-in package that the host does not have.
@@ -480,8 +484,8 @@ Each has the answer that this text assumes.
    sockets and no files and size counts there. Neither reason holds for `image`, which needs only
    memory, and it costs 0.23 MiB compressed. The online editor and the playground could show images
    in a page. Assumed: none, as `packages-2.md` has it, until a program in the browser needs it.
-2. **`image@0` or `image@1`.** `@0` makes no promise, and the API can still change. Assumed: `@0`
-   for the first release with the package.
+2. **`ant/image@0` or `ant/image@1`.** `@0` makes no promise, and the API can still change. Assumed:
+   `@0` for the first release with the package.
 3. **WebP now.** It is 0.13 MiB, decoding only. Assumed: later, so that the first release has Go's
    standard library alone.
 4. **The name of the record.** `import "image" Img` gives `Img.Image`, as Go has `image.Image`. The

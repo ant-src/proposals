@@ -12,7 +12,7 @@ packages, designed here and built with the first of them (`image.md`), and what 
 Overrides are a proposal of their own (`overrides.md`).
 
 - **Built-in packages** are Go code compiled into `ant`, imported by name at a major version, as
-  `import "sqlite" Sqlite` with `"sqlite": "sqlite@1"` in `ant.json`.
+  `import "sqlite" Sqlite` with `"sqlite": "ant/sqlite@1"` in `ant.json`.
 - **Later** lists what phase 3 and after may bring: a proxy of Ant's own, `ant install`, a waiting
   period for new releases, retractions.
 
@@ -24,65 +24,70 @@ as the standard library is. Unlike the standard library it is not in the prelude
 it, under a name, at a major version.
 
 ```sh
-ant add sqlite
+ant add ant/sqlite
 ```
 
 ```json
-{ "dependencies": { "sqlite": "sqlite@1" } }
+{ "dependencies": { "sqlite": "ant/sqlite@1" } }
 ```
 
 ```ant
 import "sqlite" Sqlite
 ```
 
-- **Path.** One word: `sqlite`, `postgres`, `mysql`. A path whose first segment has no dot is
-  reserved for built-in packages, as Go reserves such paths for its standard library, so it is never
-  a repository.
+- **Path.** `ant/` and one word: `ant/sqlite`, `ant/postgres`, `ant/mysql`. The first segment says
+  where the package comes from, the `ant` binary, as `example.com/` says where a fetched one does,
+  so `ant.json` does not read like a registry name. `ant` has no dot, so the path is never a
+  repository. Every other path whose first segment has no dot is reserved and refused.
+- **Imported by name in a project,** as any package. `ant add ant/sqlite` names the entry `sqlite`,
+  the last segment, and the code says `import "sqlite" Sqlite`. So two majors can stand side by side
+  under two names, and `import "ant/sqlite"` in a project is no form of its own: it reads as the
+  file `sqlite` of a dependency named `ant`.
 - **One module.** The package is a declaration file (`ant-lang.md` section 10) and a Go function for
   each `func` in it. The file's unqualified names are the module's exports. `ant check` and the
   editors read it from the binary, as they read `prelude.d.ant`. There is no other file to import,
   and a member cannot be assigned.
 - **Not fetched.** It is not in the store and has no hash. A program whose packages are all built in
   needs no network, also on its first run.
-- **A script** pins it as any package: `import "sqlite@1" Sqlite`. Nothing is fetched, but the
-  version says which API the script was written for. A bare `import "sqlite"` in a script is an
-  error whose message offers `sqlite@1`.
+- **A script** pins it as any package: `import "ant/sqlite@1" Sqlite`. Nothing is fetched, but the
+  version says which API the script was written for. A bare `import "ant/sqlite"` in a script is an
+  error whose message offers `ant/sqlite@1`.
 - **Scope.** This proposal says how such a package is named, versioned and locked, and builds in
   none. The packages come later, each with a proposal of its own that states its API, its Go library
   and what it adds to the binary (Costs). No limit on size is set here.
 - **Vendoring and running.** `ant vendor` copies nothing for a built-in package, whose lock line has
-  no tree. `ant run` takes none: it has no `bin`, and a path with no dot is not a package path
-  there, so `ant run image@0` names a file.
+  no tree. `ant run` takes none: it has no `bin`, and `ant run ant/image@0` is an error that says
+  so.
 
-**Versions.** The version of a built-in package is one number, `sqlite@1`. It is the package's own,
-apart from the version of `ant`, and it changes only when the API changes in a way that breaks a
-program. There is no minor or patch number: a binary holds one copy of each version, so a finer
+**Versions.** The version of a built-in package is one number, `ant/sqlite@1`. It is the package's
+own, apart from the version of `ant`, and it changes only when the API changes in a way that breaks
+a program. There is no minor or patch number: a binary holds one copy of each version, so a finer
 number could select nothing.
 
 - What a version holds grows with releases of Ant, as the prelude does. A function added to
-  `sqlite@1` changes no number.
-- `ant add sqlite` writes the highest version the binary has. `ant update` has nothing to do for a
-  built-in package, and its lock line changes only when a project moves to another version.
-- A binary that lacks the version is a load error with status 2: `this ant has no sqlite@2`.
+  `ant/sqlite@1` changes no number.
+- `ant add ant/sqlite` writes the highest version the binary has. `ant update` has nothing to do for
+  a built-in package, and its lock line changes only when a project moves to another version.
+- A binary that lacks the version is a load error with status 2: `this ant has no ant/sqlite@2`.
 - Nothing records which release of Ant a program needs, for a built-in package as for the prelude. A
   program that uses a function added later fails on an older `ant` as any use of an unknown member
   does: in `ant check`, and under `ant run` when the line runs. The message names the version of
   `ant`.
 
-**Compatibility.** From `sqlite@1` on, a version never breaks: a release of Ant only adds to it. A
-changed API is the next version, `sqlite@2`, and the binary carries both, as Go carries `math/rand`
-beside `math/rand/v2` and `encoding/json` beside `encoding/json/v2`. A project moves when it
-chooses, and until then can hold both, each under its own name:
+**Compatibility.** From `ant/sqlite@1` on, a version never breaks: a release of Ant only adds to it.
+A changed API is the next version, `ant/sqlite@2`, and the binary carries both, as Go carries
+`math/rand` beside `math/rand/v2` and `encoding/json` beside `encoding/json/v2`. A project moves
+when it chooses, and until then can hold both, each under its own name:
 
 ```json
-{ "dependencies": { "sqlite": "sqlite@2", "sqlite1": "sqlite@1" } }
+{ "dependencies": { "sqlite": "ant/sqlite@2", "sqlite1": "ant/sqlite@1" } }
 ```
 
 - A version from 1 on leaves the binary only with a major release of Ant.
 - Two versions need not be two implementations. In Go 1.27 `encoding/json` is built on
   `encoding/json/v2`. Here an old version can be a layer over the new one, with one engine in the
   binary.
-- `sqlite@0` makes no promise. A package may start there, and its API may then change with any
+- `ant/sqlite@0` makes no promise. A package may start there, and its API may then change with any
   release of Ant. It is one version, where another package has a line for each minor version below
   1.0.
 
@@ -91,7 +96,7 @@ program requires, with the word `builtin` in place of the hash:
 
 ```
 github.com/someone/orm 0.2.0 h1:Zk3qM…=
-sqlite 1 builtin
+ant/sqlite 1 builtin
 ```
 
 **Other hosts.** The mechanism is the one a host uses today to add a namespace to the prelude
@@ -118,14 +123,16 @@ module.
 Built-in packages are in no phase. Their mechanism is built with the first of them, `image`
 (`image.md`), when its proposal is accepted. It needs nothing that fetches: only the import by name,
 `ant.json`, selection and the lock, which phase 1 brought. Until then a path whose first segment has
-no dot is not a package path: `ant add` and `ant.json` refuse it with a message that says so, and
-`import "sqlite@1"` is in none of the four forms.
+no dot is not a package path: `ant add` and `ant.json` refuse `ant/sqlite` with a message that says
+so, and `import "ant/sqlite@1"` is in none of the four forms.
 
 ## Spec changes
 
 With the first built-in package:
 
-- `packages.md`: built-in packages, with a lock line that `ant vendor` copies nothing for.
+- `packages.md`: built-in packages under `ant/`, the other paths with no dot reserved, a lock line
+  that `ant vendor` copies nothing for, and `ant run ant/…` as an error that says a built-in package
+  has no command.
 - `ant-lang.md` section 10, Declaration files: a declaration file as the source of a built-in
   package, whose unqualified names are the module's exports and not names of the prelude.
 - The Go API: `ant.Package` and `ant.WithPackage`, beside `ant.Namespace` and `ant.WithNamespace`.
@@ -241,14 +248,24 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 - **Go packages as namespaces of the prelude,** `Sqlite` beside `Http`. No import, no `ant.json`, no
   version. But a prelude name is in every module, every host and the wasm build, and it is
   permanent: a redesign would have nowhere to go but a second name.
+- **A bare name,** `sqlite@1` in `ant.json` and a script's pin (an earlier draft), as Go names its
+  standard library. Shorter. But with no registry, a bare name in `ant.json` reads as one, and says
+  nothing of where the package comes from. Node added `node:` to its own modules for the same
+  reason: `fs` and `sqlite` were taken for npm packages. `ant:sqlite` was the other form, but a
+  colon would be the only one in any import, where `/` keeps one grammar for paths.
+- **Importing by path in a project,** `import "ant/sqlite"`, as Go imports its standard library. The
+  import would say at the place of use that the package is built in. But a project would import in
+  two ways, two majors would need the version in the import, which a project leaves to `ant.json`,
+  and `ant/sqlite` would clash with the file `sqlite` of a dependency named `ant`. `ant.json`, the
+  lock and the editor's hover show where a package comes from.
 - **A built-in package with no version,** a plain `import "sqlite"`, as `node:sqlite` and
   `bun:sqlite` are. Simplest. But a project could not say which API it was written for, and a
   changed API would change under every program at once, as Bun's SQL client did in 1.3.
-- **A full version for a built-in package,** `sqlite@1.2.0`, as a floor that the binary is checked
-  against (an earlier draft). An older `ant` would then refuse with a message that names the version
-  it lacks. But the number could never select, every release of Ant would have to raise it for each
-  added function, and `ant add` would write the newest, which refuses a teammate on an older `ant`
-  whose program uses nothing new. The prelude has the same exposure and is not pinned.
+- **A full version for a built-in package,** `ant/sqlite@1.2.0`, as a floor that the binary is
+  checked against (an earlier draft). An older `ant` would then refuse with a message that names the
+  version it lacks. But the number could never select, every release of Ant would have to raise it
+  for each added function, and `ant add` would write the newest, which refuses a teammate on an
+  older `ant` whose program uses nothing new. The prelude has the same exposure and is not pinned.
 - **Go code that is fetched.** It would make the lock exact and let anyone publish a Go package.
   There are three ways, and none is taken now. Go's `plugin` loads only on Linux, FreeBSD and macOS,
   needs cgo, which `ant` is built without, and its documentation asks for the same toolchain and the
