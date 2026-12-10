@@ -1,123 +1,22 @@
 # Proposal: packages, part two
 
-2026-12-04 · draft · follows the first proposal on packages, now in the spec; phase 2 built
-2026-12-09
+2026-12-04 · draft · follows the first proposal on packages, now in the spec; phase 2 and built-in
+packages built 2026-12-09
 
 ## Summary
 
 Phase 2 of packages is built: `ant run path@version`, `ant vendor` and the `ant.vendor` it writes,
 the limit of 1 MiB on `ant.json` and the lock, and the sweep of the store's `tmp`. They are in the
-spec (`packages.md` sections 10 and 11) and in `ant`. This proposal holds what is left: built-in
-packages, designed here and built with the first of them (`image.md`), and what comes later.
-Overrides are a proposal of their own (`overrides.md`).
+spec (`packages.md` sections 10 and 11) and in `ant`.
 
-- **Built-in packages** are Go code compiled into `ant`, imported by name at a major version, as
-  `import "ant/sqlite" Sqlite` with `"ant/sqlite": "ant/sqlite@1"` in `ant.json`.
-- **Later** lists what phase 3 and after may bring: a proxy of Ant's own, `ant install`, a waiting
-  period for new releases, retractions.
+Built-in packages are built too, with the first of them, `ant/image`: Go code compiled into `ant`,
+imported by name at a version, as `import "ant/image" { Image }` with `"ant/image": "ant/image@1"`
+in `ant.json`. They are in the spec (`packages.md` section 12, and `image.md` for the package) and
+in `ant`.
 
-## Built-in packages
-
-Some packages are not written in Ant: an SQLite engine, a Postgres client, a MySQL client. They
-exist in Go. A **built-in package** is a package written in Go and compiled into the `ant` command,
-as the standard library is. Unlike the standard library it is not in the prelude: a program imports
-it, under a name, at a major version.
-
-```sh
-ant add ant/sqlite
-```
-
-```json
-{ "dependencies": { "ant/sqlite": "ant/sqlite@1" } }
-```
-
-```ant
-import "ant/sqlite" Sqlite
-```
-
-- **Path.** `ant/` and one word: `ant/sqlite`, `ant/postgres`, `ant/mysql`. The first segment says
-  where the package comes from, the `ant` binary, as `example.com/` says where a fetched one does,
-  so `ant.json` does not read like a registry name. `ant` has no dot, so the path is never a
-  repository. Every other path whose first segment has no dot is reserved and refused.
-- **Imported by name in a project,** as any package, and the name is the path. `ant add ant/sqlite`
-  names the entry `ant/sqlite`, where a fetched package is named by its last segment, and the code
-  says `import "ant/sqlite" Sqlite`. So the import shows where it is used that the package is built
-  in, `ant add` and `ant remove` take the same word, and a project and a script write the same
-  import but for the script's version.
-- **Names.** A name in `ant.json` is a name as `packages.md` section 1 has it, or `ant/` and one
-  word, which names only the built-in package of that path: `"ant/sqlite": "ant/postgres@1"` and
-  `"ant/sqlite": "example.com/sqlite@1.0.0"` are refused. `ant` alone names no dependency, so
-  `import "ant/sqlite"` never reads as the file `sqlite` of a dependency named `ant`, and no file
-  follows a name of `ant/` and one word. A built-in package may also take a plain name, as
-  `"sqlite1": "ant/sqlite@1"`, so two majors can stand side by side (Compatibility).
-- **One module.** The package is a declaration file (`ant-lang.md` section 10) and a Go function for
-  each `func` in it. The file's unqualified names are the module's exports. `ant check` and the
-  editors read it from the binary, as they read `prelude.d.ant`. There is no other file to import,
-  and a member cannot be assigned.
-- **Not fetched.** It is not in the store and has no hash. A program whose packages are all built in
-  needs no network, also on its first run.
-- **A script** pins it as any package: `import "ant/sqlite@1" Sqlite`. Nothing is fetched, but the
-  version says which API the script was written for. A bare `import "ant/sqlite"` in a script is an
-  error whose message offers `ant/sqlite@1`.
-- **Scope.** This proposal says how such a package is named, versioned and locked, and builds in
-  none. The packages come later, each with a proposal of its own that states its API, its Go library
-  and what it adds to the binary (Costs). No limit on size is set here.
-- **Vendoring and running.** `ant vendor` copies nothing for a built-in package, whose lock line has
-  no tree. `ant run` takes none: it has no `bin`, and `ant run ant/image@0` is an error that says
-  so.
-
-**Versions.** The version of a built-in package is one number, `ant/sqlite@1`. It is the package's
-own, apart from the version of `ant`, and it changes only when the API changes in a way that breaks
-a program. There is no minor or patch number: a binary holds one copy of each version, so a finer
-number could select nothing.
-
-- What a version holds grows with releases of Ant, as the prelude does. A function added to
-  `ant/sqlite@1` changes no number.
-- `ant add ant/sqlite` writes the highest version the binary has. `ant update` has nothing to do for
-  a built-in package, and its lock line changes only when a project moves to another version.
-- A binary that lacks the version is a load error with status 2: `this ant has no ant/sqlite@2`.
-- Nothing records which release of Ant a program needs, for a built-in package as for the prelude. A
-  program that uses a function added later fails on an older `ant` as any use of an unknown member
-  does: in `ant check`, and under `ant run` when the line runs. The message names the version of
-  `ant`.
-
-**Compatibility.** From `ant/sqlite@1` on, a version never breaks: a release of Ant only adds to it.
-A changed API is the next version, `ant/sqlite@2`, and the binary carries both, as Go carries
-`math/rand` beside `math/rand/v2` and `encoding/json` beside `encoding/json/v2`. A project moves
-when it chooses, and until then can hold both, each under its own name:
-
-```json
-{ "dependencies": { "ant/sqlite": "ant/sqlite@2", "sqlite1": "ant/sqlite@1" } }
-```
-
-- A version from 1 on leaves the binary only with a major release of Ant.
-- Two versions need not be two implementations. In Go 1.27 `encoding/json` is built on
-  `encoding/json/v2`. Here an old version can be a layer over the new one, with one engine in the
-  binary.
-- `ant/sqlite@0` makes no promise. A package may start there, and its API may then change with any
-  release of Ant. It is one version, where another package has a line for each minor version below
-  1.0.
-
-**In the lock.** A built-in package has a line as any package, so the lock lists everything the
-program requires, with the word `builtin` in place of the hash:
-
-```
-github.com/someone/orm 0.2.0 h1:Zk3qM…=
-ant/sqlite 1 builtin
-```
-
-**Other hosts.** The mechanism is the one a host uses today to add a namespace to the prelude
-(`ant.WithNamespace`: signatures and a map of Go functions), bound by an import and not in every
-module.
-
-- A Go program that embeds Ant has no built-in package until it adds one, with
-  `ant.WithPackage(sqlite.Package)`. Embedding Ant does not link a database engine.
-- A host can build in packages of its own in the same way, under a path with a dot that it owns. A
-  script that imports one is checked only inside that host: the `ant` command does not have the
-  package, and a declaration file cannot describe one yet (Later).
-- The wasm build has none. A browser gives no sockets and no files, and size counts most there.
-- A program that requires a built-in package its host does not have fails to load, with
-  `missing-module` and a message that names the host and not a missing file.
+This proposal holds what is left: what a database package would cost (Costs), what comes later, and
+why the design is what it is (Alternatives considered). Overrides are a proposal of their own
+(`overrides.md`).
 
 ## Phases
 
@@ -127,34 +26,18 @@ module.
 3. **After.** A proxy of Ant's own, `ant install`, a waiting period for new releases, retractions
    (Later).
 
-Built-in packages are in no phase. Their mechanism is built with the first of them, `image`
-(`image.md`), when its proposal is accepted. It needs nothing that fetches: only the import by name,
-`ant.json`, selection and the lock, which phase 1 brought. Until then a path whose first segment has
-no dot is not a package path: `ant add` and `ant.json` refuse `ant/sqlite` with a message that says
-so, and `import "ant/sqlite@1"` is in none of the four forms.
-
-## Spec changes
-
-With the first built-in package:
-
-- `packages.md`: built-in packages under `ant/`, the other paths with no dot reserved, a lock line
-  that `ant vendor` copies nothing for, and `ant run ant/…` as an error that says a built-in package
-  has no command.
-- `packages.md` section 1, names: a name of `ant/` and one word, for that built-in package only, and
-  `ant` reserved. A project with a dependency named `ant` today is refused after this change; one is
-  unlikely, and the message says to rename it. Section 9, `ant add`: a built-in package is named by
-  its path.
-- `ant-lang.md`, the forms of an import path: a name of `ant/` and one word, with no file after it.
-- `ant-lang.md` section 10, Declaration files: a declaration file as the source of a built-in
-  package, whose unqualified names are the module's exports and not names of the prelude.
-- The Go API: `ant.Package` and `ant.WithPackage`, beside `ant.Namespace` and `ant.WithNamespace`.
+Built-in packages were in no phase. Their mechanism was built with the first of them, `ant/image`,
+and needed nothing that fetches: only the import by name, `ant.json`, selection and the lock, which
+phase 1 brought.
 
 ## Costs
 
-**Built-in packages.** The mechanism is small: a host namespace that is bound by an import. The
-packages are not. Measured on 2026-12-03 with ant master `ec9547ab` and Go 1.27.1, built as a
-release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver registered in
-`database/sql` and called through it:
+**Built-in packages.** The mechanism is small: a host namespace that is bound by an import. As
+built, it adds 0.05 MiB to `ant`, and `ant/image` 0.49 MiB more (2026-12-09, darwin/arm64, built as
+a release is). The database packages that started this design are larger, and none is built.
+Measured on 2026-12-03 with ant master `ec9547ab` and Go 1.27.1, built as a release is (no cgo,
+`-trimpath`, `-s -w`), for darwin/arm64, with the driver registered in `database/sql` and called
+through it:
 
 | Linked into `ant`                              | Size     | Added    |
 | ---------------------------------------------- | -------- | -------- |
@@ -171,9 +54,10 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 - The libraries are candidates that size the decision, not choices. All are pure Go, and both sets
   build for the six targets of a release.
 - `ant version` starts in 4.2 ms today and in 4.7 ms with three drivers linked.
-- `ant` links one module outside Go's standard library today, `golang.org/x/text`. With three
-  drivers it links 12 to 18. Each is code in every user's `ant`, to be watched for vulnerabilities
-  and updated by an Ant release.
+- `ant` linked one module outside Go's standard library when this was measured, `golang.org/x/text`,
+  and links three today, with `golang.org/x/mod` and, for `ant/image`, `golang.org/x/image`. Three
+  drivers add 11 to 17. Each is code in every user's `ant`, to be watched for vulnerabilities and
+  updated by an Ant release.
 - A version that is superseded stays in the binary. When it is a layer over the new one, it costs
   its layer.
 
@@ -182,7 +66,7 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
 - **A registry.** No accounts, no upload, no names to squat or moderate. Publishing is a tag.
 - **Version ranges.** A requirement is a minimum in a line.
 - **Code at fetch time.** No install scripts, no build step, no native code. Go code comes inside
-  the binary or not at all (Built-in packages).
+  the binary or not at all (`packages.md` section 12).
 - **Go packages published by anyone,** for the `ant` command to load. A Go program that embeds Ant
   builds in what it wants.
 - **Several packages in one repository,** and workspaces.
@@ -228,6 +112,14 @@ release is (no cgo, `-trimpath`, `-s -w`), for darwin/arm64, with the driver reg
   without its name. And it stays a signal for review, not a sandbox: a package that names `File` for
   a good reason can misuse it, as two npm attacks of 2024 and 2025 did with no new capability. The
   format number of the lock lets the column come later.
+- **Database packages,** `ant/sqlite`, `ant/postgres` and `ant/mysql`, each with a proposal of its
+  own that states its API, its Go library and what it adds to the binary (Costs).
+- **A built-in package in the wasm build.** It has none: a browser gives no sockets and no files,
+  and size counts most there. `ant/image` needs neither, and would add 0.23 MiB compressed, so the
+  online editor and the playground could have it.
+- **The version of `ant` in a message.** A program that uses a function added to a built-in package
+  later fails on an older `ant` as any use of an unknown member does. The message could say which
+  `ant` runs it.
 - **An Ant part in a built-in package.** A built-in package is a declaration file and Go functions,
   as the prelude is. Some of an API is shorter in Ant over a few Go functions, and Ant source in the
   binary could hold it. Until then such a layer is an ordinary package that requires the built-in
