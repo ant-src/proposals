@@ -8,8 +8,10 @@ and its measurements, is `sqlite.md` in git history.
   its own, once a lambda's `return` can be checked against a result that is only partly known. A
   generic version checked wherever the call had an expected type, and failed on the usual
   `try db.transaction({ ...; Result.ok(void) })`, which has none.
-- **SQLite's result codes,** so that a program can tell a broken constraint from a locked database
-  without reading the message, which changes with SQLite: the proposal `database-errors.md`.
+- **More kinds of SQLite's errors.** A duplicate key is `Error.Exist`; every other error has no
+  kind. A locked database (`Error.Busy`) or a foreign key that a delete breaks ("the category is in
+  use") could get one when a program needs it. Adding a kind breaks only a chain over every kind.
+  The draft `database-errors.md` in git history has the prior art and the alternatives.
 - **Functions in SQL written in Ant,** `db.function("slug", { ... })`.
 - **FTS5 and R\*Tree.** The library keeps them out of its core, as Go packages of their own. What
   they add to the binary is not measured.
