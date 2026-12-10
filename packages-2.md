@@ -114,9 +114,30 @@ through it:
   format number of the lock lets the column come later.
 - **Database packages,** `ant/postgres` and `ant/mysql`, each with a proposal of its own that states
   its API, its Go library and what it adds to the binary (Costs), as `ant/sqlite` had.
+- **`ant/sqlite`, after its first version** (`sqlite.md` in the spec):
+  - **A generic `transaction`,** which returns the value of its function and takes an error type of
+    its own, once a lambda's `return` can be checked against a result that is only partly known. A
+    generic version checked wherever the call had an expected type, and failed on the usual
+    `try db.transaction({ ...; Result.ok(void) })`, which has none.
+  - **SQLite's result codes,** so that a program can tell a broken constraint from a locked database
+    without reading the message, which changes with SQLite. `Error.Kind` is a closed union of the
+    prelude, so this needs a design of its own.
+  - **Functions in SQL written in Ant,** `db.function("slug", { ... })`.
+  - **FTS5 and R\*Tree.** The library keeps them out of its core, as Go packages of their own. What
+    they add to the binary is not measured.
+  - **Columns of JSON:** a field that is a record or an array, stored as JSON text.
+  - **Names of columns** through annotations (`annotations.md`), for a column that the snake_case
+    rule does not reach. The exact name wins over the rule, so an annotation can only add.
+  - **The limit of a connection's memory** as an option of `open`, 256 MiB now. With the library's
+    largest, 4 GiB, a database in memory held 2.5 GiB, and a connection cost the same to open.
+  - **A warning from `ant check`** when the SQL of a call is a string with `${}` in it. Names of
+    tables and pragma values need `${}`, so the warning needs a way to say that one is meant.
+  - **Type values in the Go API,** so that a host's own package can read rows at a type as
+    `ant/sqlite` does through the internals of its Go module.
 - **A built-in package in the wasm build.** It has none: a browser gives no sockets and no files,
   and size counts most there. `ant/image` needs neither, and would add 0.23 MiB compressed, so the
-  online editor and the playground could have it.
+  online editor and the playground could have it. The library of `ant/sqlite` builds for the browser
+  too, where a database in memory works and a file has no locks.
 - **The version of `ant` in a message.** A program that uses a function added to a built-in package
   later fails on an older `ant` as any use of an unknown member does. The message could say which
   `ant` runs it.
