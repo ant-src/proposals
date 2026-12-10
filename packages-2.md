@@ -112,8 +112,8 @@ through it:
   without its name. And it stays a signal for review, not a sandbox: a package that names `File` for
   a good reason can misuse it, as two npm attacks of 2024 and 2025 did with no new capability. The
   format number of the lock lets the column come later.
-- **Database packages,** `ant/sqlite`, `ant/postgres` and `ant/mysql`, each with a proposal of its
-  own that states its API, its Go library and what it adds to the binary (Costs).
+- **Database packages,** `ant/postgres` and `ant/mysql`, each with a proposal of its own that states
+  its API, its Go library and what it adds to the binary (Costs), as `ant/sqlite` had.
 - **A built-in package in the wasm build.** It has none: a browser gives no sockets and no files,
   and size counts most there. `ant/image` needs neither, and would add 0.23 MiB compressed, so the
   online editor and the playground could have it.
