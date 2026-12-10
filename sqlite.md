@@ -1,6 +1,7 @@
 # Proposal: SQLite
 
-2026-12-09 · draft · the first database package; follows `packages-2.md`
+2026-12-09 · draft, revised 2026-12-10 after a trial · the first database package; follows
+`packages-2.md`
 
 ## Summary
 
@@ -37,8 +38,9 @@ for task in try db.query(type(Task), "select * from tasks where done = ?", [fals
 - **Seven functions on one type.** A `Db` is one connection, with `open`, `close`, `exec`, `query`,
   `get`, `rows` and `transaction`.
 - **Rows are read at a type,** as `Json.decode` reads text. A record type reads a row by the names
-  of its columns, `Map[string, Value]` reads any row, and `int` or `string` reads one column. A row
-  that does not fit is an `Err` that names the row and the column.
+  of its columns, `created_at` too for a field `createdAt`, `Map[string, Value]` reads any row, and
+  `int` or `string` reads one column. A row that does not fit is an `Err` that names the row and the
+  column.
 - **Values go in as parameters:** an array for `?`, a map or a record for `:name`. A parameter with
   no value is an `Err`, not a NULL.
 - **Safe to share.** One goroutine uses a connection at a time and the others wait, so a transaction
@@ -144,22 +146,28 @@ Go library and what it adds to the binary". This is the one for SQLite.
 
 ## Decisions
 
-| Decision                                       | Why                                                                                       |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| A `Db` is one connection, not a pool           | SQLite has one writer, and `:memory:`, PRAGMAs and transactions belong to a connection    |
-| `Db` is an opaque type                         | A connection is a resource, as `File.Handle` is: no fields to forge, compared by identity |
-| A lock inside each `Db`                        | The library's connection is not safe for two goroutines, and Ant stays memory-safe        |
-| Rows are read at a type, given first           | The checker knows what `query` returns, and the SQL and its parameters stay together      |
-| `exec`, `query`, `get`, `rows`                 | Four results: what changed, all rows, the first row, one row at a time                    |
-| No statement type, a cache by SQL text         | Nothing to close, and measured 2.4 times faster on lookups than preparing each time       |
-| A parameter with no value is `Err`             | A misspelled name must not store NULL                                                     |
-| `transaction` begins immediate                 | A transaction that reads and then writes cannot fail half way with `database is locked`   |
-| `transaction` returns `Result[void, Error]`    | A generic result cannot be inferred when the function returns an `Err` early (tried)      |
-| `busyTimeout` is 5 s                           | Python, `better-sqlite3` and `rusqlite` chose it. With 0 the first contention is an error |
-| Time values are text, in their own string form | As in JSON. SQLite's date functions read it                                               |
-| Foreign keys on, double-quoted strings off     | The library builds SQLite so, and Node has the same two defaults                          |
-| The journal mode is left alone                 | WAL changes the file for every program that opens it later. One statement turns it on     |
-| `ant/sqlite@1`                                 | Built-in packages of `ant` start at 1 (`packages.md` section 12), and 1 never breaks      |
+| Decision                                     | Why                                                                                       |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| A `Db` is one connection, not a pool         | SQLite has one writer, and `:memory:`, PRAGMAs and transactions belong to a connection    |
+| `Db` is an opaque type                       | A connection is a resource, as `File.Handle` is: no fields to forge, compared by identity |
+| A lock inside each `Db`                      | The library's connection is not safe for two goroutines, and Ant stays memory-safe        |
+| Rows are read at a type, given first         | The checker knows what `query` returns, and the SQL and its parameters stay together      |
+| `exec`, `query`, `get`, `rows`               | Four results: what changed, all rows, the first row, one row at a time                    |
+| No statement type, a cache by SQL text       | Nothing to close, and measured 2.4 times faster on lookups than preparing each time       |
+| A parameter with no value is `Err`           | A misspelled name must not store NULL                                                     |
+| `Params` stays a union of literals' types    | Arrays are invariant, and taking `Array[int]` needs a language change (Alternatives)      |
+| A field reads `created_at` as `createdAt`    | Every schema written outside Ant is snake_case. The exact name wins, so it can be renamed |
+| Every field needs its column                 | A select list is fixed: a missing column is a bug, so a field default does not stand in   |
+| `transaction` begins immediate               | A transaction that reads and then writes cannot fail half way with `database is locked`   |
+| Its context covers the calls inside it       | A body that forgets `ctx:` once would otherwise run past the deadline                     |
+| A transaction begun by hand is rolled back   | The lock is held per call, so other goroutines' statements would run inside it            |
+| `transaction` returns `Result[void, Error]`  | A generic result cannot be inferred when the function returns an `Err` early (tried)      |
+| `busyTimeout` is 5 s                         | Python, `better-sqlite3` and `rusqlite` chose it. With 0 the first contention is an error |
+| An instant is text in SQLite's own form      | `current_timestamp` writes it, and text order is time order with nine fraction digits     |
+| Other time values are text in their own form | As in JSON. SQLite's date functions read it                                               |
+| Foreign keys on, double-quoted strings off   | The library builds SQLite so, and Node has the same two defaults                          |
+| The journal mode is left alone               | WAL changes the file for every program that opens it later. One statement turns it on     |
+| `ant/sqlite@1`                               | Built-in packages of `ant` start at 1 (`packages.md` section 12), and 1 never breaks      |
 
 ## The package
 
@@ -196,6 +204,8 @@ type Value = null | int | float64 | string | Bytes
 //
 // An array gives them in order, for ? and ?2. A map gives them by name, for :name, @name, and
 // $name, and so does a record, by its fields. A bool is written as 0 or 1.
+//
+// An array or a map of another element type is converted where it is passed: ids.map({ x }).
 type Params = Array[Value | bool] | Map[string, Value | bool] | {}
 
 // Changes is what a call of Db.exec changed: the rows it inserted, updated, or deleted, and the
@@ -227,10 +237,12 @@ func Db.exec(db: Db, sql: string, params: Params = [], ctx: Context | null = nul
 func Db.query[T](db: Db, t: Reflect.Type[T], sql: string, params: Params = [], ctx: Context | null = null): Result[Array[T], Error]
 
 // Db.get is Db.query for the first row only: null when the statement returns no row.
+//
+// A statement that changes data with returning makes every change before the first row.
 func Db.get[T](db: Db, t: Reflect.Type[T], sql: string, params: Params = [], ctx: Context | null = null): Result[T | null, Error]
 
 // Db.rows is Db.query one row at a time: the statement runs as the loop turns, so the rows are
-// never all in memory.
+// never all in memory. Each loop over the sequence runs the statement again.
 //
 // A failure is the last element of the sequence.
 func Db.rows[T](db: Db, t: Reflect.Type[T], sql: string, params: Params = [], ctx: Context | null = null): Seq[Result[T, Error]]
@@ -238,7 +250,8 @@ func Db.rows[T](db: Db, t: Reflect.Type[T], sql: string, params: Params = [], ct
 // Db.transaction calls f inside a transaction, which is committed when f returns Ok and rolled
 // back when f returns Err or panics.
 //
-// Inside f, a transaction on the same Db is a savepoint: its Err undoes only what it did.
+// Inside f, a transaction on the same Db is a savepoint: its Err undoes only what it did. A call
+// inside f with no ctx takes the transaction's.
 func Db.transaction(db: Db, f: func(): Result[void, Error], ctx: Context | null = null): Result[void, Error]
 ```
 
@@ -252,7 +265,8 @@ func Db.transaction(db: Db, f: func(): Result[void, Error], ctx: Context | null 
   `file:app.db?mode=ro` names a file of that name.
 - **`open` fails as `File.open` does.** With `create: false` or `readOnly: true`, a file that is not
   there is `Err` with `open missing.db: no such file or directory` and the kind `Error.NotExist`.
-  The kind is `Error.Permission` where the system refuses the file. A file that is not a database
+  Where the system refuses the file it is `open locked.db: permission denied` with the kind
+  `Error.Permission`, and a directory is `open data: is a directory`. A file that is not a database
   opens, and the first statement fails with SQLite's `file is not a database`, since SQLite reads
   the file only then.
 - **`close` ends the connection** and returns the error of SQLite's close, if any. Closing again is
@@ -278,15 +292,23 @@ func Db.transaction(db: Db, f: func(): Result[void, Error], ctx: Context | null 
 - **`query`, `get` and `rows` take one statement.** More is `Err`:
   `Db.query takes one statement, and the SQL has more`. Any statement that returns rows works, so
   `insert ... returning id` gives the new id through `get`.
-- **`get` reads the first row** and runs the statement no further. It cannot tell no row from a NULL
-  read at a type that has `null`, as `Map.get` cannot.
-- **`rows` runs the statement as the loop turns.** Nothing runs before the loop starts, and each
-  turn reads one row. A failure of the SQL, of a parameter or of a row is an `Err` element, and the
-  sequence ends after it. A loop that ends early, by `break`, `return` or a panic, ends the
-  statement. The loop holds the connection until it ends (Goroutines). Whether it sees a row that
-  its own body changes is SQLite's to decide.
+- **`get` reads the first row** and runs the statement no further. A statement that changes data and
+  returns rows, as `update ... returning`, has made all its changes by its first row: SQLite runs it
+  whole at the first step. `get` cannot tell no row from a NULL read at a type that has `null`, as
+  `Map.get` cannot.
+- **`rows` runs the statement as the loop turns.** Nothing runs before the loop starts, each turn
+  reads one row, and a second loop over the same sequence runs the statement again, writes included.
+  A failure of the SQL, of a parameter or of a row is an `Err` element, and the sequence ends after
+  it. A loop that ends early, by `break`, `return` or a panic, ends the statement. The loop holds
+  the connection until it ends (Goroutines). Whether it sees a row that its own body changes is
+  SQLite's to decide.
 - **`"..."` interpolates.** A value written into the SQL with `${}` becomes SQL. Values go in
-  through parameters.
+  through parameters. Names of tables and pragma values cannot be parameters, and go in with `${}`.
+- **A transaction is begun with `transaction` only.** A call outside it that leaves a transaction
+  open, as `exec("begin")` or `exec("savepoint s")`, rolls it back and is `Err` with
+  `a transaction begun by hand is rolled back: begin one with Db.transaction`. The connection is
+  held for one call at a time, so another goroutine's statement would run inside such a transaction
+  and be rolled back with it.
 
 **Parameters**
 
@@ -303,7 +325,13 @@ func Db.transaction(db: Db, f: func(): Result[void, Error], ctx: Context | null 
 - **Static and dynamic.** The elements of an array and the values of a map have the type
   `Value | bool`. A record is any record, and each field the statement names is written by the value
   it holds, by the table below, so a field may also be another integer type, a named primitive or a
-  time value. In an array such a value is converted first, `int(id)` or `"${at}"`.
+  time value. In an array such a value is converted first, `int(id)`, and a time value goes in
+  through a record, since its string form is not the form it is stored in.
+- **Arrays and maps are invariant,** so an `Array[int]` held in a variable is not an
+  `Array[Value | bool]`, and neither is an `Array[Value]`. Only a literal takes the type, so a list
+  built by the program is converted where it is passed: `ids.map({ x })` or `[...ids]`. A list for
+  `in` is one parameter through JSON: `where id in (select value from json_each(?))` with
+  `[Json.stringify(ids)]`.
 
 **Rows at a type**
 
@@ -316,11 +344,18 @@ A type has a SQLite form or it has none, as it has a JSON form or none. The form
 | `Array[V]`          | an array of every column in order, each read at `V` |
 | any other type      | its one column, read at `T`                         |
 
-- **A record's fields are matched to the columns before the statement runs.** A field with a default
-  may have no column and then takes the default. A field with none needs its column:
-  `no column for the field name of User`. A column that no field names is skipped. Names match
-  exactly, so a column `created_at` is read by a field `created_at`, or renamed in the SQL with
-  `as`.
+- **A record's fields are matched to the columns before the statement runs,** and again when SQLite
+  prepares the statement anew after a change of the schema, since `select *` then has other columns.
+  A field reads the column of its name. With no such column it reads the one column whose name is
+  the field's in snake_case: `createdAt` reads `created_at`, and `userId` reads `user_id`. The rule
+  goes one way, from a column's underscore before a lower-case letter to that letter in upper case,
+  and two columns that it gives one field are `Err`:
+  `two columns are read by the field userId of User: user_id and user_id`. A column that no field
+  reads is skipped.
+- **Every field needs its column,** a field with a default too:
+  `no column for the field name of User`. A select list is fixed for each statement, so a missing
+  column is a mistake in the SQL or a misspelled `as`, never data that is absent, as a key of a JSON
+  object may be. A NULL does not take a default either: `name: string = ""` reads NULL as `Err`.
 - **Two columns of one name** are `Err` when a field reads them or the row is a map:
   `two columns are named name`. A join with `select *` gives such columns, and `as` renames them.
 - **One column** means exactly one: `want one column for int, got 2`.
@@ -336,25 +371,33 @@ The form of a column, and of a value written as a parameter:
 | `string`                          | TEXT                                           | TEXT                                        |
 | `Bytes`                           | BLOB                                           | BLOB                                        |
 | a named primitive type            | what its base reads                            | as its base                                 |
-| a time type                       | TEXT in the type's string form                 | TEXT, that string                           |
+| `Time.Instant`                    | TEXT in its own form or SQLite's               | TEXT in SQLite's form, UTC                  |
+| another time type                 | TEXT in the type's string form                 | TEXT, that string                           |
 | a union                           | by the storage class, the member that reads it | as the value it holds                       |
 
 - **Nothing is converted between classes.** TEXT `"42"` read at `int` is `Err`, and so is a REAL at
-  an integer type, 2 at `bool`, and 300 at `int8`. The message names the place:
-  `row 3, column age: want int, got NULL`. A float type reads an INTEGER because SQLite stores `1.0`
-  as 1 in an integer column and `count` and `sum` return integers.
+  an integer type, 2 at `bool`, 300 at `int8`, and `1e300` at `float32`. The message names the
+  place: `row 3, column age: want int, got NULL`. A float type reads an INTEGER because SQLite
+  stores `1.0` as 1 in an integer column and `count` and `sum` return integers.
 - **A column that may be NULL needs `null` in its type:** `email: string | null`.
 - **A union** reads a column by its storage class. `Value` has one member for each class, so it
   reads anything. `float64 | int` reads an INTEGER as `int` and a REAL as `float64`. Two members
-  that read one class, as in `int | bool`, give the type no SQLite form.
+  that read one class, as in `int | bool`, give the type no SQLite form, and so does a record
+  member, since a record reads a whole row: `query(type(User | null), ...)` panics, and `get`
+  already returns `User | null`.
 - **TEXT that is not UTF-8** is read with U+FFFD in place of each bad sequence, as all text from
   outside is (`ant-lang.md` section 11, String).
-- **A time value is its string,** as in JSON: `2026-12-09T10:00:00Z` for a `Time.Instant`,
-  `2026-12-09` for a `Time.PlainDate`. SQLite's date functions read these. What they write reads
-  back at the plain types: `date(at)` at `Time.PlainDate`, and `datetime(at)` or
-  `current_timestamp`, which is `2026-12-09 10:00:00` with no zone, at `Time.PlainDateTime` and not
-  at `Time.Instant`. An instant's string has as many digits of a second's fraction as it needs, so
-  two instants within one second can sort out of order as text.
+- **An instant is written as SQLite writes a time:** UTC with no offset and nine digits of a
+  second's fraction, `2026-12-09 10:00:00.500000000`, so that text order is time order and a
+  comparison with `datetime('now', '-1 hour')` or a `current_timestamp` column is right. An instant
+  reads that form and its own, `2026-12-09T10:00:00.5Z`, and SQLite's without a fraction, which
+  `current_timestamp` and `datetime(at)` write: SQLite's date functions take a time with no offset
+  as UTC. A year outside 0 to 9999 is written in the instant's own form.
+- **Other time values are their strings,** as in JSON: `2026-12-09` for a `Time.PlainDate`. SQLite's
+  date functions read these, and what they write reads back at the plain types: `date(at)` at
+  `Time.PlainDate`, `datetime(at)` at `Time.PlainDateTime`.
+- **An instant's string is not its stored form,** so `"${since}"` as a parameter compares wrongly: a
+  space sorts before `T`. An instant goes in as a field of a record, which writes it as stored.
 - **A type with no SQLite form panics,** as a type with no JSON form does:
   `Db.query: User.tags: Array[string] has no SQLite form`. So does a record parameter whose named
   field holds such a value. Records, arrays, maps and functions inside a row have none.
@@ -371,6 +414,9 @@ The form of a column, and of a value written as a parameter:
   `BEGIN`.
 - **Nested, it is a savepoint.** `transaction` inside the function of another on the same `Db`
   undoes only its own changes when it fails, and the outer one decides the rest.
+- **Its context covers the calls inside it.** A call inside `f` on the same `Db` with no `ctx` takes
+  the transaction's, and one with its own `ctx` ends when either ends. So does the commit. A nested
+  transaction takes the outer one's.
 - **The function uses the same `db`.** There is no second handle for the transaction. A function
   that ends the transaction itself, with `commit` or `rollback` through `exec`, gets `Err`:
   `the transaction ended inside its function`.
@@ -382,9 +428,13 @@ The form of a column, and of a value written as a parameter:
   a statement inside its own transaction or `rows` loop runs at once.
 - **So a transaction is whole:** no statement of another goroutine runs between its statements.
 - **Waiting can deadlock.** A goroutine that holds a `Db` and waits for another goroutine that needs
-  the same `Db` waits until a context ends one of them. Nothing detects it, as with a `Mutex`.
-- **Readers side by side** need a connection each, on a database in WAL mode. A connection is cheap
-  to open (Costs).
+  the same `Db` waits until a context ends one of them. Nothing detects it, as with a `Mutex`. The
+  usual way in is `Parallel.map` on the same `Db` inside a `rows` loop or a transaction, which
+  hangs.
+- **One shared `Db` is the design to start with.** In the trial a job queue of 32 goroutines and
+  10,000 jobs took 0.59 s on one `Db` and 2.4 s with a connection each on WAL: short statements wait
+  less for the lock than for the file. Readers side by side, with a connection each on a database in
+  WAL mode, are for long reads. A connection is cheap to open (Costs).
 - **Two connections to one file** in one program lock each other as two processes do.
 
 **Waiting and limits**
@@ -392,8 +442,8 @@ The form of a column, and of a value written as a parameter:
 - **`ctx` ends a call.** A call waits for the connection, then for locks of other connections, then
   runs. A context that is done ends any of the three, and the call returns `Err` with the context's
   reason, `timeout` or `cancelled`. With no `ctx` the run's context holds, so an interrupt ends a
-  long query. The context of `transaction` covers the wait to begin, and each call inside takes its
-  own.
+  long query. The context of `transaction` covers the wait to begin and every call inside it
+  (Transactions).
 - **`busyTimeout`** is how long a call waits for a lock that another connection holds, in this
   process or another, before it is `Err` with `database is locked`.
 - **Errors of SQLite** are `Err` with the library's message, such as
@@ -405,7 +455,11 @@ The form of a column, and of a value written as a parameter:
   are read as needed.
 - **When the library panics,** which it does when a connection runs out of memory and when SQLite
   fails inside its sandbox, the call returns `Err` and the `Db` is closed, since its state is not
-  known. Version 0.38.2 fails that way on SQL nested about 500 levels deep.
+  known.
+- **An expression is at most 250 levels deep.** Version 0.38.2 runs out of stack on one nested 332
+  levels and panics, below SQLite's own limit of 1000, so the package sets that limit to 250. Deeper
+  SQL is `SQL logic error: Expression tree is too large (maximum depth 250)`, and the connection
+  stays.
 
 ### Examples
 
@@ -507,10 +561,11 @@ type Total = { day: Time.PlainDate, hits: int }
 
 try db.exec("create table events (at text not null, note text not null)")
 try db.exec("insert into events values (:at, :note)", Event{ at: Time.now(), note: "deployed" })
-try db.exec("insert into events values (?, ?)", ["2026-12-08T09:30:00Z", "tagged"])
+try db.exec("insert into events values (?, ?)", ["2026-12-08 09:30:00", "tagged"])
 
+type Since = { since: Time.Instant }
 let since = try Time.parseInstant("2026-12-09T00:00:00Z")
-let recent = try db.query(type(Event), "select * from events where at >= ?", ["${since}"])
+let recent = try db.query(type(Event), "select * from events where at >= :since", Since{ since })
 // the first of the two, when run on 2026-12-09
 
 let days = try db.query(type(Total), "
@@ -600,13 +655,16 @@ In an order that keeps each step testable:
    `cmd/ant` adds it. It uses the library's own API, `sqlite3.Conn` and `sqlite3.Stmt`, and not its
    `database/sql` driver.
    - **Open** with flags for read-only and create. The library reads a name that starts with `file:`
-     as a URI, so such a path gets `./` in front. `Conn.BusyTimeout` sets the wait.
+     as a URI, so such a path gets `./` in front. `Conn.BusyTimeout` sets the wait, and `Conn.Limit`
+     the depth of an expression.
    - **The lock** is a channel of one token, so that a wait can end with a context, and it is
      re-entrant for the goroutine that holds it.
    - **Each call** sets `Conn.SetInterrupt(ctx)` and recovers a panic of the library around the
      library's calls only, never around the program's function.
    - **Statements** are kept by their SQL, 64 of them, and one that is still running in a `rows`
-     loop is prepared again. `Conn.Close` needs them closed first.
+     loop is prepared again. `Conn.Close` needs them closed first. Several statements in one `exec`
+     are prepared one at a time, after the one before has run, since a statement may need a table
+     the one before creates; whether there is more than one is read from the text.
    - **Forms** of rows are built once for a type and a run, as the forms of `Json` are, through
      `ant-lang.org/internal/types`, which a package in the same Go module may import.
    - **A `Db` that the program drops** is closed by `runtime.AddCleanup`, as Go closes a dropped
@@ -644,7 +702,8 @@ added 0.49 MiB. A Go program that embeds Ant links none of it unless it adds the
   `github.com/ncruces/go-sqlite3` (MIT), `github.com/ncruces/go-sqlite3-wasm/v6` (MIT-0, around
   SQLite, which is in the public domain), `github.com/ncruces/julianday` (MIT) and
   `golang.org/x/sys` (BSD-3-Clause).
-- **The code:** the trial is 1,060 lines of Go without tests, and the mechanism about 15.
+- **The code:** the trial is 1,540 lines of Go without tests and 510 of tests, and the mechanism
+  about 15.
 - **A connection** opens in 0.05 ms and takes 0.22 MiB while it is open, measured with 1,000 of
   them, each with one small table. Each reserves 256 MiB of address space, which costs nothing until
   it is used.
@@ -697,8 +756,11 @@ What the library is:
 
 ## Later
 
-- **A generic `transaction`,** which returns the value of its function, once a lambda's `return` can
-  be checked against a result that is only partly known.
+- **A generic `transaction`,** which returns the value of its function and takes an error type of
+  its own, once a lambda's `return` can be checked against a result that is only partly known. In
+  the trial a generic version checked wherever the call had an expected type, early `Err` included,
+  and failed wherever it had none, which is the usual
+  `try db.transaction({ ...; Result.ok(void) })`.
 - **SQLite's result codes,** so that a program can tell a broken constraint from a locked database
   without reading the message. `Error.Kind` is a closed union of the prelude, so this needs a design
   of its own.
@@ -706,10 +768,12 @@ What the library is:
 - **FTS5 and R\*Tree.** The library keeps them out of its core since v0.35.0, as Go packages of
   their own. What they add is not measured.
 - **Columns of JSON:** a field that is a record or an array, stored as JSON text.
-- **Names of columns** through annotations (`annotations.md`), for `created_at` and `createdAt`.
+- **Names of columns** through annotations (`annotations.md`), for a column that the snake_case rule
+  does not reach. The exact name wins over the rule, so an annotation can only add.
 - **The limit of a connection's memory** as an option of `open`. In a trial with the library's
   largest limit, 4 GiB, a database in memory held 2.5 GiB, and a connection cost the same to open.
-- **A warning from `ant check`** when the SQL of a call is a string with `${}` in it.
+- **A warning from `ant check`** when the SQL of a call is a string with `${}` in it. Names of
+  tables and pragma values need `${}`, so the warning needs a way to say that one is meant.
 - **The wasm build.** The library builds for the browser, where a database in memory works and a
   file has no locks.
 - **Type values in the Go API,** so that a host's own package can read rows at a type. This package
@@ -748,6 +812,22 @@ What the library is:
   lock. But a transaction that reads and then writes can fail with `database is locked` at the
   write, where SQLite may give up at once and not wait at all, and the library's own driver moved to
   immediate in v0.37.0.
+- **`params` generic,** `exec[P](..., params: P = [])`, its form checked at run time as
+  `Json.stringify[T]` checks its value. An `Array[int]` in a variable, a map of `int8` and a time
+  value in an array would then pass. But a call that leaves `params` out cannot infer `P` today, so
+  it needs a rule of the language for a type parameter that only an omitted argument names, and a
+  wrong parameter becomes a panic where it is an error of `ant check` now. A bound does not help: a
+  union bound takes a single member, not `int | string`.
+- **Exact names of columns only,** the first draft. Nothing to learn. But every schema written by
+  Python, Rails, Django or Go is snake_case, so `select *` could not fill a record of Ant's names,
+  and the names leaked into the program's types and from there into its JSON.
+- **A field default for a missing column,** as `Json.decode` has for a missing key. Then a column
+  left out of the select list, or a misspelled `as`, read the default without a word: in the trial
+  paid orders read `status: "pending"`.
+- **Instants in their own form,** `2026-12-09T10:00:00.5Z`, as in JSON. But `current_timestamp`
+  writes `2026-12-09 10:00:00`, so a column written by both could be read at no time type,
+  `updated_at > datetime('now', '-1 hour')` compared `T` with a space, and a fraction of varying
+  width sorted two instants of one second out of order.
 - **NULL for a parameter with no value,** as SQLite, Node and Bun do. Shorter calls. But a
   misspelled name stores NULL without a word.
 - **`Err` from `get` when there is no row,** as Go's `ErrNoRows`. Then no row and NULL differ. But
@@ -759,25 +839,28 @@ What the library is:
 
 ## Open questions
 
-Each has the answer that this text assumes.
+Settled on 2026-12-10, after the trial and the programs written with it:
 
-1. **The size.** 4.6 MiB is 37% on `ant`, for a package that not every program uses, and
-   `packages-2.md` has no way to leave a built-in package out of the binary. Assumed: it is worth
-   it, as it was for Python, Node and Bun.
-2. **`rows` in the first version.** It is the one function a program can do without, by paging with
-   `limit`. It is also the only way to read a table that does not fit in memory. Assumed: in.
-3. **The names of columns.** SQL names are `created_at` and Ant's fields are `createdAt`. Matching
-   them by rule is a promise that `@1` then keeps. Assumed: exact names and `as`, until annotations.
-4. **`current_timestamp` at `Time.Instant`.** SQLite writes `2026-12-09 10:00:00`, which is UTC and
-   says no zone, so it reads at `Time.PlainDateTime` only. Many schemas have such a column. Assumed:
-   no special case, and the docs show a default that writes an instant.
-5. **The limit of memory.** 256 MiB for a connection is the library's default and bounds a database
-   in memory. 4 GiB costs nothing more to open on macOS, and is not measured on Linux and Windows.
-   Assumed: the default, with the option later.
-6. **The name.** `Db` is short and reads well in `db.query`. `Database` is what Node and Bun call
-   it. Assumed: `Db`.
-7. **The wasm build.** `packages.md` gives it no built-in package. The online editor and the
-   playground could run a database in memory. Assumed: none.
+1. **The size.** Kept: 4.60 MiB, measured again.
+2. **`rows`.** In: programs used it for a migration that fills a column and for streaming a list.
+3. **The names of columns.** Exact names first, then the one column whose snake_case name is the
+   field's (Rows at a type).
+4. **`current_timestamp` at `Time.Instant`.** It reads there, and an instant is written in that
+   form, with nine digits of fraction.
+5. **The limit of memory.** The library's default.
+6. **The name.** `Db`.
+7. **The wasm build.** None.
+
+Open:
+
+1. **Time values in an array or a map.** An instant's string is not the form it is stored in, so the
+   natural `["${since}"]` compares wrongly (Rows at a type), and a time value goes in only as a
+   field of a record. The element type of `Params` could take the time types,
+   `Value | bool | Time.Instant | Time.PlainDate | ...`, so that `[since]` writes the stored form.
+   Assumed: not in this version.
+2. **SQLite's result codes.** Two of the three programs in the trial told a broken constraint from a
+   missing row by the text of the message, which the text says changes with SQLite. Assumed: in
+   Later, since `Error.Kind` is a closed union of the prelude.
 
 ## Sources
 
